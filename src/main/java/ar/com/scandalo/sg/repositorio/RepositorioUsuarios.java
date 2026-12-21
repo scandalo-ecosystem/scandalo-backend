@@ -1,0 +1,44 @@
+package ar.com.scandalo.sg.repositorio;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * Tabla USUARIOS. No tiene negocio_id: una persona puede pertenecer a varios negocios (Diseño,
+ * USUARIO_NEGOCIOS).
+ */
+@Repository
+public class RepositorioUsuarios {
+
+	private final JdbcClient jdbc;
+
+	public RepositorioUsuarios(JdbcClient jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	/** Busca el correo sin distinguir mayúsculas y minúsculas. */
+	public boolean existeCorreo(String email) {
+		return jdbc.sql("select exists (select 1 from public.usuarios where lower(email) = lower(:email))")
+			.param("email", email)
+			.query(Boolean.class)
+			.single();
+	}
+
+	/** Inserta el usuario; si ya existe con ese id (reintento del registro), no hace nada. */
+	public void insertar(UUID id, String email, String nombre, Instant consentimiento) {
+		jdbc.sql("""
+				insert into public.usuarios (id, email, nombre, consentimiento_at)
+				values (:id, :email, :nombre, :consentimiento)
+				on conflict (id) do nothing""")
+			.param("id", id)
+			.param("email", email)
+			.param("nombre", nombre)
+			.param("consentimiento", Timestamp.from(consentimiento))
+			.update();
+	}
+
+}
