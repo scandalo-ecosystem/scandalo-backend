@@ -22,4 +22,4 @@ La especificación está en el repositorio [Desarrollo](https://github.com/scand
 
 ## Paquetes
 
-`ar.com.scandalo.<módulo>.{api, servicio, dominio, repositorio}`, con los módulos seguridad (SG), ingesta (ID), proveedores (PP), ingredientes (IN), platos (PC), alertas (AN) y reportes (RD). Lo compartido va en `ar.com.scandalo.comun`.
+`ar.com.scandalo.<módulo>.{controlador, servicio, dominio, repositorio}`, con los módulos `sg`, `id`, `pp`, `in`, `pc`, `an` y `rd` (los códigos de Dominio). Lo compartido va en `ar.com.scandalo.comun`.
