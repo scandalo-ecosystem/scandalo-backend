@@ -1,7 +1,6 @@
 package ar.com.scandalo.id.servicio;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,12 +18,14 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import ar.com.scandalo.comun.archivos.AlmacenArchivos;
+import ar.com.scandalo.comun.archivos.AlmacenArchivos.Bucket;
+import ar.com.scandalo.comun.archivos.TipoArchivo;
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.id.dominio.EstadoComprobante;
-import ar.com.scandalo.id.dominio.TipoArchivo;
 import ar.com.scandalo.id.dominio.TipoComprobante;
 import ar.com.scandalo.id.repositorio.RepositorioComprobantes;
 import ar.com.scandalo.id.repositorio.RepositorioComprobantes.Descartable;
@@ -107,7 +108,7 @@ public class ServicioComprobantes {
 			for (int i = 0; i < rutas.size(); i++) {
 				// Se anota antes: si la respuesta se pierde, el archivo puede haber quedado.
 				subidas.add(rutas.get(i));
-				almacen.guardar(rutas.get(i), archivos.get(i), tipos.get(i));
+				almacen.guardar(Bucket.COMPROBANTES, rutas.get(i), archivos.get(i), tipos.get(i));
 			}
 			List<UUID> ids = transaccion.execute(estado -> IntStream.range(0, rutas.size())
 				.mapToObj(i -> comprobantes.insertarPendiente(negocio.negocioId(), negocio.usuarioId(), elegido,
@@ -146,7 +147,7 @@ public class ServicioComprobantes {
 		negocio.exigirRol(Rol.ENCARGADO);
 		String ruta = comprobantes.archivo(negocio.negocioId(), id).orElseThrow(ServicioComprobantes::noExiste);
 		try {
-			return almacen.enlace(ruta);
+			return almacen.enlace(Bucket.COMPROBANTES, ruta);
 		}
 		catch (AlmacenArchivos.NoDisponible e) {
 			log.error("No se pudo abrir el archivo del comprobante {}", id, e);
@@ -176,7 +177,7 @@ public class ServicioComprobantes {
 
 	private void deshacer(List<String> rutas) {
 		try {
-			almacen.borrar(rutas);
+			almacen.borrar(Bucket.COMPROBANTES, rutas);
 		}
 		catch (RuntimeException e) {
 			log.error("Quedaron archivos sin comprobante: {}", rutas, e);
@@ -184,16 +185,13 @@ public class ServicioComprobantes {
 	}
 
 	private static TipoArchivo reconocer(Resource archivo) {
-		try (InputStream datos = archivo.getInputStream()) {
-			if (archivo.contentLength() <= TipoArchivo.TAMANO_MAXIMO) {
-				return TipoArchivo.segun(datos.readNBytes(TipoArchivo.INICIO))
-					.orElseThrow(() -> rechazado(archivo));
-			}
+		try {
+			return TipoArchivo.de(archivo).orElseThrow(() -> rechazado(archivo));
 		}
 		catch (IOException e) {
 			log.warn("No se pudo leer un archivo recibido", e);
+			throw rechazado(archivo);
 		}
-		throw rechazado(archivo);
 	}
 
 	/** Lleva el nombre para que la web marque cuál fue; no se guarda. */

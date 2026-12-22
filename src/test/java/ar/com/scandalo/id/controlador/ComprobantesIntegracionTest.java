@@ -33,11 +33,12 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import ar.com.scandalo.TestcontainersConfiguration;
+import ar.com.scandalo.comun.archivos.AlmacenArchivos;
+import ar.com.scandalo.comun.archivos.AlmacenArchivos.Bucket;
+import ar.com.scandalo.comun.archivos.AlmacenArchivos.NoDisponible;
+import ar.com.scandalo.comun.archivos.TipoArchivo;
 import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
-import ar.com.scandalo.id.dominio.TipoArchivo;
-import ar.com.scandalo.id.servicio.AlmacenArchivos;
-import ar.com.scandalo.id.servicio.AlmacenArchivos.NoDisponible;
 import ar.com.scandalo.id.servicio.LectorOcr;
 import ar.com.scandalo.id.servicio.ServicioComprobantes;
 import ar.com.scandalo.sg.dominio.Moneda;
@@ -183,7 +184,7 @@ class ComprobantesIntegracionTest {
 			.containsEntry("ruta_archivo", tarea.get("ruta_archivo"))
 			.containsEntry("proveedor_id", null);
 		assertThat((String) tarea.get("ruta_archivo")).matches(resto + "/[0-9a-f-]{36}\\.jpg");
-		verify(almacen).guardar(eq((String) tarea.get("ruta_archivo")), any(), eq(TipoArchivo.JPG));
+		verify(almacen).guardar(eq(Bucket.COMPROBANTES), eq((String) tarea.get("ruta_archivo")), any(), eq(TipoArchivo.JPG));
 
 		assertThat(ver("")).hasStatusOk().bodyJson().isLenientlyEqualTo("""
 				{"encontrados": 1, "comprobantes": [{"tipo": "FACTURA", "numero": null, "proveedor": null,
@@ -195,7 +196,7 @@ class ComprobantesIntegracionTest {
 		esError(cargar("FACTURA", null, archivo("grande.pdf", "%PDF-1.7", DIEZ_MB + 1)), 400,
 				"El archivo debe ser JPG, PNG o PDF de hasta 10 MB.");
 		nadaGuardado();
-		verify(almacen, never()).guardar(anyString(), any(), any());
+		verify(almacen, never()).guardar(any(), anyString(), any(), any());
 	}
 
 	@Test
@@ -204,7 +205,7 @@ class ComprobantesIntegracionTest {
 		esError(r, 400, "El archivo debe ser JPG, PNG o PDF de hasta 10 MB.");
 		assertThat(r).bodyJson().extractingPath("$.detalles").asArray().containsExactly("remito.pdf");
 		nadaGuardado();
-		verify(almacen, never()).guardar(anyString(), any(), any());
+		verify(almacen, never()).guardar(any(), anyString(), any(), any());
 	}
 
 	@Test
@@ -243,25 +244,25 @@ class ComprobantesIntegracionTest {
 		assertThat(cargar("FACTURA", proveedor(negocio(), "Ajeno", true), jpg(100))).hasStatus(404);
 		assertThat(cargar("FACTURA", proveedor(resto, "Viejo", false), jpg(100))).hasStatus(404);
 		nadaGuardado();
-		verify(almacen, never()).guardar(anyString(), any(), any());
+		verify(almacen, never()).guardar(any(), anyString(), any(), any());
 	}
 
 	@Test
 	void id1SiFallaElAlmacenamientoNoQuedaNada() {
-		doNothing().doThrow(new NoDisponible("caído", null)).when(almacen).guardar(anyString(), any(), any());
+		doNothing().doThrow(new NoDisponible("caído", null)).when(almacen).guardar(any(), anyString(), any(), any());
 		esError(cargar("FACTURA", null, fotos(3)), 503, ServicioComprobantes.NO_SE_SUBIO);
 		nadaGuardado();
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<String>> rutas = ArgumentCaptor.forClass(List.class);
-		verify(almacen).borrar(rutas.capture());
+		verify(almacen).borrar(eq(Bucket.COMPROBANTES), rutas.capture());
 		assertThat(rutas.getValue()).hasSize(2);
 		verify(lector, never()).despertar();
 	}
 
 	@Test
 	void id1SiTampocoSePuedeBorrarAvisaIgual() {
-		doThrow(new NoDisponible("caído", null)).when(almacen).guardar(anyString(), any(), any());
-		doThrow(new NoDisponible("caído", null)).when(almacen).borrar(anyList());
+		doThrow(new NoDisponible("caído", null)).when(almacen).guardar(any(), anyString(), any(), any());
+		doThrow(new NoDisponible("caído", null)).when(almacen).borrar(any(), anyList());
 		esError(cargar("FACTURA", null, jpg(100)), 503, ServicioComprobantes.NO_SE_SUBIO);
 	}
 
@@ -295,11 +296,11 @@ class ComprobantesIntegracionTest {
 	@Test
 	void id5VerOriginal() {
 		UUID propio = comprobante(resto, null, null, "EN_PROCESO", "x/a.jpg", 0);
-		when(almacen.enlace("x/a.jpg")).thenReturn("https://storage/firmado");
+		when(almacen.enlace(Bucket.COMPROBANTES, "x/a.jpg")).thenReturn("https://storage/firmado");
 		assertThat(ver("/" + propio + "/archivo")).hasStatusOk().bodyJson().extractingPath("$.url")
 			.isEqualTo("https://storage/firmado");
 
-		when(almacen.enlace("x/a.jpg")).thenThrow(new NoDisponible("caído", null));
+		when(almacen.enlace(Bucket.COMPROBANTES, "x/a.jpg")).thenThrow(new NoDisponible("caído", null));
 		esError(ver("/" + propio + "/archivo"), 503, ServicioComprobantes.NO_SE_ABRIO);
 		assertThat(ver("/" + comprobante(resto, null, null, "POR_REVISAR", null, 0) + "/archivo")).hasStatus(404);
 	}
@@ -308,7 +309,7 @@ class ComprobantesIntegracionTest {
 	void cp121ElArchivoDeOtroNegocioNoExiste() {
 		UUID ajeno = comprobante(negocio(), null, null, "EN_PROCESO", "x/ajeno.jpg", 0);
 		assertThat(ver("/" + ajeno + "/archivo")).hasStatus(404);
-		verify(almacen, never()).enlace(anyString());
+		verify(almacen, never()).enlace(any(), anyString());
 	}
 
 	private MvcTestResult descartar(UUID id) {
@@ -358,14 +359,14 @@ class ComprobantesIntegracionTest {
 				.single();
 			assertThat(descartar(id)).hasStatus(204);
 			nadaGuardado();
-			verify(almacen).borrar(List.of(ruta));
+			verify(almacen).borrar(Bucket.COMPROBANTES, List.of(ruta));
 			assertThat(descartar(id)).hasStatus(404);
 		}
 	}
 
 	@Test
 	void id21DescartarNoFallaSiElArchivoNoSePuedeBorrar() {
-		doThrow(new NoDisponible("caído", null)).when(almacen).borrar(anyList());
+		doThrow(new NoDisponible("caído", null)).when(almacen).borrar(any(), anyList());
 		assertThat(descartar(leido("CON_ERROR", null))).hasStatus(204);
 		nadaGuardado();
 		assertThat(descartar(comprobante(resto, null, null, "POR_REVISAR", null, 0))).hasStatus(204);
@@ -379,7 +380,7 @@ class ComprobantesIntegracionTest {
 					ServicioComprobantes.NO_SE_DESCARTA);
 		}
 		assertThat(cuantos("comprobantes")).isEqualTo(3);
-		verify(almacen, never()).borrar(anyList());
+		verify(almacen, never()).borrar(any(), anyList());
 	}
 
 	@Test
@@ -390,7 +391,7 @@ class ComprobantesIntegracionTest {
 			.param("id", ajeno)
 			.query(Integer.class)
 			.single()).isEqualTo(1);
-		verify(almacen, never()).borrar(anyList());
+		verify(almacen, never()).borrar(any(), anyList());
 	}
 
 	@Test
@@ -403,7 +404,7 @@ class ComprobantesIntegracionTest {
 		assertThat(ver("/" + c + "/archivo")).hasStatus(403);
 		assertThat(descartar(c)).hasStatus(403);
 		assertThat(cargar("FACTURA", null, jpg(100))).hasStatus(403);
-		verify(almacen, never()).guardar(anyString(), any(), any());
+		verify(almacen, never()).guardar(any(), anyString(), any(), any());
 	}
 
 }

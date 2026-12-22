@@ -1,4 +1,4 @@
-package ar.com.scandalo.id.dominio;
+package ar.com.scandalo.comun.archivos;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

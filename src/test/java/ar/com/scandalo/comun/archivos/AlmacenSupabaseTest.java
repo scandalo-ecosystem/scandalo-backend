@@ -1,7 +1,8 @@
-package ar.com.scandalo.id.repositorio;
+package ar.com.scandalo.comun.archivos;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -21,10 +22,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
-import ar.com.scandalo.id.dominio.TipoArchivo;
-import ar.com.scandalo.id.servicio.AlmacenArchivos.NoDisponible;
+import ar.com.scandalo.comun.archivos.AlmacenArchivos.Bucket;
+import ar.com.scandalo.comun.archivos.AlmacenArchivos.NoDisponible;
 
-/** Pedidos a Supabase Storage (ID-1, ID-5). */
+/** Pedidos a Supabase Storage (ID-1, ID-5, PC-1). */
 class AlmacenSupabaseTest {
 
 	private static final String BASE = "https://proyecto.supabase.co/storage/v1/object/";
@@ -48,7 +49,7 @@ class AlmacenSupabaseTest {
 			.andExpect(content().bytes(pdf))
 			.andRespond(withSuccess());
 
-		conClave(" de-prueba ").guardar("n/a.pdf", new ByteArrayResource(pdf), TipoArchivo.PDF);
+		conClave(" de-prueba ").guardar(Bucket.COMPROBANTES, "n/a.pdf", new ByteArrayResource(pdf), TipoArchivo.PDF);
 		servidor.verify();
 	}
 
@@ -59,7 +60,7 @@ class AlmacenSupabaseTest {
 			.andExpect(content().json("{\"prefixes\": [\"n/a.pdf\", \"n/b.jpg\"]}"))
 			.andRespond(withSuccess());
 
-		conClave("de-prueba").borrar(List.of("n/a.pdf", "n/b.jpg"));
+		conClave("de-prueba").borrar(Bucket.COMPROBANTES, List.of("n/a.pdf", "n/b.jpg"));
 		servidor.verify();
 	}
 
@@ -70,21 +71,35 @@ class AlmacenSupabaseTest {
 			.andRespond(withSuccess("{\"signedURL\": \"/object/sign/comprobantes/n/a.pdf?token=t\"}",
 					MediaType.APPLICATION_JSON));
 
-		assertThat(conClave("de-prueba").enlace("n/a.pdf")).isEqualTo(BASE + "sign/comprobantes/n/a.pdf?token=t");
+		assertThat(conClave("de-prueba").enlace(Bucket.COMPROBANTES, "n/a.pdf")).isEqualTo(BASE + "sign/comprobantes/n/a.pdf?token=t");
+	}
+
+	@Test
+	void pc1FirmaVariasFotosJuntasYSalteaLasQueNoExisten() {
+		servidor.expect(requestTo(BASE + "sign/platos"))
+			.andExpect(content().json("{\"expiresIn\": 3600, \"paths\": [\"n/a.jpg\", \"n/b.jpg\"]}"))
+			.andRespond(withSuccess("""
+					[{"error": null, "path": "n/a.jpg", "signedURL": "/object/sign/platos/n/a.jpg?token=t"},
+					 {"error": "Either the object does not exist", "path": "n/b.jpg", "signedURL": null}]""",
+					MediaType.APPLICATION_JSON));
+
+		assertThat(conClave("de-prueba").enlaces(Bucket.PLATOS, List.of("n/a.jpg", "n/b.jpg")))
+			.containsExactly(entry("n/a.jpg", BASE + "sign/platos/n/a.jpg?token=t"));
+		assertThat(conClave("de-prueba").enlaces(Bucket.PLATOS, List.of())).isEmpty();
 	}
 
 	@Test
 	void sinClaveSinConexionORechazadoAvisa() {
-		assertThatThrownBy(() -> conClave(" ").enlace("n/a.pdf")).isInstanceOf(NoDisponible.class);
+		assertThatThrownBy(() -> conClave(" ").enlace(Bucket.COMPROBANTES, "n/a.pdf")).isInstanceOf(NoDisponible.class);
 
 		servidor.expect(method(HttpMethod.POST)).andRespond(withStatus(HttpStatus.FORBIDDEN));
-		assertThatThrownBy(() -> conClave("mala").enlace("n/a.pdf")).isInstanceOf(NoDisponible.class);
+		assertThatThrownBy(() -> conClave("mala").enlace(Bucket.COMPROBANTES, "n/a.pdf")).isInstanceOf(NoDisponible.class);
 		servidor.reset();
 		servidor.expect(method(HttpMethod.DELETE)).andRespond(withException(new IOException("sin red")));
-		assertThatThrownBy(() -> conClave("de-prueba").borrar(List.of("n/a.pdf"))).isInstanceOf(NoDisponible.class);
+		assertThatThrownBy(() -> conClave("de-prueba").borrar(Bucket.COMPROBANTES, List.of("n/a.pdf"))).isInstanceOf(NoDisponible.class);
 		servidor.reset();
 		servidor.expect(method(HttpMethod.POST)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
-		assertThatThrownBy(() -> conClave("de-prueba").enlace("n/a.pdf")).isInstanceOf(NoDisponible.class);
+		assertThatThrownBy(() -> conClave("de-prueba").enlace(Bucket.COMPROBANTES, "n/a.pdf")).isInstanceOf(NoDisponible.class);
 	}
 
 }
