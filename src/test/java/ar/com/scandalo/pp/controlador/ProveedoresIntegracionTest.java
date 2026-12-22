@@ -304,7 +304,7 @@ class ProveedoresIntegracionTest {
 		pedir(HttpMethod.PUT, "/" + viejo + "/estado", "{\"activo\": false}");
 		UUID sur = proveedor("Sur", CUIT_B);
 		assertThat(ver("/activos")).hasStatusOk().bodyJson()
-			.isStrictlyEqualTo("[{\"id\": \"%s\", \"razonSocial\": \"Sur\"}]".formatted(sur));
+			.isStrictlyEqualTo("[{\"id\": \"%s\", \"razonSocial\": \"Sur\", \"cuit\": \"%s\"}]".formatted(sur, CUIT_B));
 	}
 
 	@Test

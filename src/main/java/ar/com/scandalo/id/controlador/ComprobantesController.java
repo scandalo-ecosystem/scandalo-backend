@@ -31,7 +31,12 @@ public class ComprobantesController {
 	/** De dónde salió, como lo muestra la lista. */
 	public enum Origen {
 
-		PDF, IMAGEN, MANUAL
+		PDF, IMAGEN, MANUAL;
+
+		/** Según la ruta del original; null si se cargó a mano. */
+		static Origen segun(String archivo) {
+			return archivo == null ? MANUAL : archivo.endsWith(".pdf") ? PDF : IMAGEN;
+		}
 
 	}
 
@@ -84,10 +89,8 @@ public class ComprobantesController {
 	}
 
 	private static RenglonComprobante para(Renglon r) {
-		Origen origen = r.archivo() == null ? Origen.MANUAL
-				: r.archivo().endsWith(".pdf") ? Origen.PDF : Origen.IMAGEN;
 		return new RenglonComprobante(r.id(), r.tipo(), r.numero(), r.proveedor(), r.cuit(), r.rubro(), r.fecha(),
-				r.total(), r.estado(), r.motivo(), origen, r.cargado());
+				r.total(), r.estado(), r.motivo(), Origen.segun(r.archivo()), r.cargado());
 	}
 
 }

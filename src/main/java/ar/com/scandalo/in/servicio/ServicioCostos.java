@@ -44,23 +44,31 @@ public class ServicioCostos {
 			.map(c -> new CambioDePrecio(c.id(), validar(c.precio())))
 			.sorted(Comparator.comparing(CambioDePrecio::id))
 			.toList()
-			.forEach(c -> actualizar(negocio.negocioId(), c.id(), c.precio(), OrigenPrecio.AJUSTE_MANUAL,
-					negocio.usuarioId()));
+			.forEach(c -> actualizar(negocio.negocioId(), c.id(), c.precio(), negocio.usuarioId()));
 	}
 
 	/**
-	 * Cambia el costo vigente y lo agrega al historial. Con el mismo precio no hace nada. El precio ya
+	 * Ajuste manual: cambia el costo vigente y lo agrega al historial. Con el mismo precio no hace nada. El precio ya
 	 * viene validado.
 	 * @throws ErrorDeNegocio 404 el insumo no existe en este negocio
 	 */
 	@Transactional
-	public void actualizar(UUID negocioId, UUID ingredienteId, BigDecimal precio, OrigenPrecio origen,
-			UUID usuarioId) {
+	public void actualizar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
 		Ingrediente actual = ingredientes.bloquear(negocioId, ingredienteId)
 			.orElseThrow(ServicioIngredientes::noExiste);
 		if (actual.precio() == null || actual.precio().compareTo(precio) != 0) {
-			ingredientes.registrarPrecio(negocioId, ingredienteId, precio, origen, usuarioId);
+			ingredientes.registrarPrecio(negocioId, ingredienteId, precio, OrigenPrecio.AJUSTE_MANUAL, usuarioId, null);
 		}
+	}
+
+	/**
+	 * Precio de una factura que se está confirmando (IN-2). Queda en el historial aunque no cambie, porque
+	 * ahí se ve cada compra (IN-3). El insumo ya está bloqueado.
+	 */
+	public void registrarCompra(NegocioActivo negocio, UUID ingredienteId, BigDecimal precio,
+			UUID comprobanteId) {
+		ingredientes.registrarPrecio(negocio.negocioId(), ingredienteId, validar(precio), OrigenPrecio.FACTURA,
+				negocio.usuarioId(), comprobanteId);
 	}
 
 	/** Precio con 2 decimales y mayor que cero. */

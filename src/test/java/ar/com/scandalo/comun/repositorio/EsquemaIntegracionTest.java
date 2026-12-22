@@ -172,6 +172,16 @@ class EsquemaIntegracionTest {
 	}
 
 	@Test
+	void soloLaFacturaConfirmadaNecesitaTotal() {
+		UUID negocio = negocio();
+		String sql = "insert into comprobantes (negocio_id, proveedor_id, tipo, numero_comprobante, fecha_emision, estado, origen) "
+				+ "values (?, ?, ?, 'R-1', current_date, 'CONFIRMADO', 'OCR')";
+		UUID proveedor = proveedor(negocio);
+		rechaza(sql, negocio, proveedor, "FACTURA");
+		jdbc.update(sql, negocio, proveedor, "REMITO");
+	}
+
+	@Test
 	void movimientoDeStockConUnSoloOrigen() {
 		UUID negocio = negocio();
 		UUID ingrediente = ingrediente(negocio, "Aceite de oliva");
