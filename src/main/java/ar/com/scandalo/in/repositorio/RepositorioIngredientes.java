@@ -1,5 +1,7 @@
 package ar.com.scandalo.in.repositorio;
 
+import static ar.com.scandalo.comun.repositorio.TextoSql.sinAcentos;
+
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -47,11 +49,6 @@ public class RepositorioIngredientes {
 
 	public RepositorioIngredientes(JdbcClient jdbc) {
 		this.jdbc = jdbc;
-	}
-
-	/** Minúsculas y sin acentos, para comparar nombres; la ñ sigue siendo otra letra. */
-	private static String sinAcentos(String expresion) {
-		return "lower(translate(" + expresion + ", 'ÁÉÍÓÚÜÑáéíóúü', 'AEIOUUñaeiouu'))";
 	}
 
 	/** Página de ingredientes por nombre; {@code buscar} vacío y {@code categoria} null traen todos. */

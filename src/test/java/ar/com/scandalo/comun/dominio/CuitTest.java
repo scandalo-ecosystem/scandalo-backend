@@ -1,4 +1,4 @@
-package ar.com.scandalo.sg.dominio;
+package ar.com.scandalo.comun.dominio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

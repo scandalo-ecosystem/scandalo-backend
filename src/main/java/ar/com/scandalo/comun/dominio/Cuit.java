@@ -1,10 +1,12 @@
-package ar.com.scandalo.sg.dominio;
+package ar.com.scandalo.comun.dominio;
 
 /**
- * CUIT validado con su dígito verificador (SG-2). Acepta los 11 números con o sin guiones y espacios
- * y se guarda como XX-XXXXXXXX-X, que entra en NEGOCIOS.cuit_rut (varchar(13)).
+ * CUIT validado con su dígito verificador (SG-2, PP-1). Acepta los 11 números con o sin guiones y espacios
+ * y se guarda como XX-XXXXXXXX-X, que entra en varchar(13).
  */
 public record Cuit(String valor) {
+
+	public static final String INVALIDO = "El CUIT no es válido. Revisá los 11 números.";
 
 	private static final int[] PESOS = { 5, 4, 3, 2, 7, 6, 5, 4, 3, 2 };
 
