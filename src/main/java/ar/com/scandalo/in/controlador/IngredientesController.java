@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import ar.com.scandalo.comun.dominio.Plan;
-import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Ingrediente;
@@ -25,7 +24,9 @@ import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.servicio.ServicioCostos;
 import ar.com.scandalo.in.servicio.ServicioCostos.CambioDePrecio;
 import ar.com.scandalo.in.servicio.ServicioIngredientes;
+import ar.com.scandalo.in.servicio.ServicioIngredientes.Consulta;
 import ar.com.scandalo.in.servicio.ServicioIngredientes.DatosIngrediente;
+import ar.com.scandalo.in.servicio.ServicioIngredientes.InsumoListado;
 
 /** Pantalla Insumos (CU-17, IN-1, IN-2). */
 @RestController
@@ -37,8 +38,8 @@ public class IngredientesController {
 
 	/** Para el Dueño y el Encargado. El stock viaja solo en el plan avanzado. */
 	public record InsumoConCosto(UUID id, String nombre, Categoria categoria, Unidad unidad, BigDecimal precio,
-			Instant actualizado, boolean unidadFija, BigDecimal stockMinimo,
-			BigDecimal stockDeseado) implements Insumo {
+			Instant actualizado, boolean unidadFija, BigDecimal stockMinimo, BigDecimal stockDeseado,
+			BigDecimal variacion, List<BigDecimal> evolucion) implements Insumo {
 	}
 
 	/** Para el Cocinero: sin nada que muestre un costo (tabla 6.1, CP-11). */
@@ -63,8 +64,9 @@ public class IngredientesController {
 	@GetMapping("/ingredientes")
 	public PaginaInsumos listar(NegocioActivo negocio, @RequestParam(defaultValue = "") String buscar,
 			@RequestParam(defaultValue = "") String categoria, @RequestParam(defaultValue = "1") int pagina,
-			@RequestParam(defaultValue = "8") int tamano) {
-		ServicioIngredientes.Pagina p = ingredientes.listar(negocio, buscar, categoria, pagina, tamano);
+			@RequestParam(defaultValue = "8") int tamano, @RequestParam(defaultValue = "") String orden) {
+		ServicioIngredientes.Pagina p = ingredientes.listar(negocio,
+				new Consulta(buscar, categoria, orden, pagina, tamano));
 		return new PaginaInsumos(p.insumos().stream().map(i -> para(negocio, i)).toList(), p.total());
 	}
 
@@ -93,13 +95,15 @@ public class IngredientesController {
 		costos.ajustar(negocio, cambios);
 	}
 
-	private static Insumo para(NegocioActivo negocio, Ingrediente i) {
-		if (!negocio.rol().alcanza(Rol.ENCARGADO)) {
+	private static Insumo para(NegocioActivo negocio, InsumoListado listado) {
+		Ingrediente i = listado.insumo();
+		if (listado.evolucion() == null) {
 			return new InsumoSinCosto(i.id(), i.nombre(), i.categoria(), i.unidad());
 		}
 		boolean conStock = negocio.plan() == Plan.AVANZADO;
 		return new InsumoConCosto(i.id(), i.nombre(), i.categoria(), i.unidad(), i.precio(), i.actualizado(),
-				i.unidadFija(), conStock ? i.stockMinimo() : null, conStock ? i.stockDeseado() : null);
+				i.unidadFija(), conStock ? i.stockMinimo() : null, conStock ? i.stockDeseado() : null,
+				listado.evolucion().variacion(), listado.evolucion().precios());
 	}
 
 }

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,7 +37,8 @@ public class RepositorioIngredientes {
 			from public.ingredientes i
 			where i.negocio_id = :negocio""";
 
-	private static final String FILTRO = """
+	/** Búsqueda por nombre y categoría sobre la tabla con alias i. */
+	static final String FILTRO = """
 
 			and (cast(:categoria as text) is null or i.categoria = :categoria)
 			and strpos(%s, %s) > 0""".formatted(sinAcentos("i.nombre"), sinAcentos(":buscar"));
@@ -72,6 +74,18 @@ public class RepositorioIngredientes {
 			.param("categoria", categoria == null ? null : categoria.name())
 			.query(Integer.class)
 			.single();
+	}
+
+	/** Los ingredientes pedidos que son del negocio, en cualquier orden. */
+	public List<Ingrediente> buscar(UUID negocioId, Collection<UUID> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		return jdbc.sql(SELECCION + " and i.id in (:ids)")
+			.param("negocio", negocioId)
+			.param("ids", ids)
+			.query(RepositorioIngredientes::fila)
+			.list();
 	}
 
 	/** Trae el ingrediente y bloquea su fila hasta el final de la transacción. */

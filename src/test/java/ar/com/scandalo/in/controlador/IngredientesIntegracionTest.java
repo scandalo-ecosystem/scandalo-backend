@@ -263,6 +263,7 @@ class IngredientesIntegracionTest {
 		assertThat(ver("?tamano=201")).hasStatus(400);
 		assertThat(ver("?pagina=0")).hasStatus(400);
 		assertThat(ver("?categoria=X")).hasStatus(400);
+		assertThat(ver("?orden=X")).hasStatus(400);
 	}
 
 	@Test

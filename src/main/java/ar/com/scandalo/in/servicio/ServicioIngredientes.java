@@ -2,7 +2,9 @@ package ar.com.scandalo.in.servicio;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -22,6 +24,7 @@ import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes.DatosGuardados;
+import ar.com.scandalo.in.servicio.ServicioHistorial.Evolucion;
 
 /** Alta, edición, eliminación y consulta de ingredientes (CU-17, IN-1). */
 @Service
@@ -48,29 +51,69 @@ public class ServicioIngredientes {
 			BigDecimal stockMinimo, BigDecimal stockDeseado) {
 	}
 
-	public record Pagina(List<Ingrediente> insumos, int total) {
+	/** {@code evolucion} es null para el Cocinero, que no ve costos. */
+	public record InsumoListado(Ingrediente insumo, Evolucion evolucion) {
 	}
+
+	public record Pagina(List<InsumoListado> insumos, int total) {
+	}
+
+	/** Filtros de la lista tal como llegan; {@code orden} vacío es por nombre. */
+	public record Consulta(String buscar, String categoria, String orden, int pagina, int tamano) {
+	}
+
+	/** Solo los que aumentaron en 30 días, de mayor a menor (IN-3). */
+	public static final String POR_AUMENTO = "aumento";
 
 	private final RepositorioIngredientes ingredientes;
 
 	private final ServicioCostos costos;
 
-	public ServicioIngredientes(RepositorioIngredientes ingredientes, ServicioCostos costos) {
+	private final ServicioHistorial historial;
+
+	public ServicioIngredientes(RepositorioIngredientes ingredientes, ServicioCostos costos,
+			ServicioHistorial historial) {
 		this.ingredientes = ingredientes;
 		this.costos = costos;
+		this.historial = historial;
 	}
 
 	/** Lista para cualquier rol; el controlador le saca los costos al Cocinero (CP-11). */
 	@Transactional(readOnly = true)
-	public Pagina listar(NegocioActivo negocio, String buscar, String categoria, int pagina, int tamano) {
-		if (pagina < 1 || tamano < 1 || tamano > TAMANO_MAXIMO) {
+	public Pagina listar(NegocioActivo negocio, Consulta c) {
+		if (c.pagina() < 1 || c.tamano() < 1 || c.tamano() > TAMANO_MAXIMO) {
 			throw invalido("pagina");
 		}
-		Categoria filtro = vacio(categoria) ? null : valor(Categoria.class, categoria, "categoria");
-		String texto = limpiar(buscar);
-		return new Pagina(
-				ingredientes.listar(negocio.negocioId(), texto, filtro, tamano, (pagina - 1L) * tamano),
-				ingredientes.contar(negocio.negocioId(), texto, filtro));
+		if (!vacio(c.orden()) && !POR_AUMENTO.equals(c.orden())) {
+			throw invalido("orden");
+		}
+		Categoria categoria = vacio(c.categoria()) ? null : valor(Categoria.class, c.categoria(), "categoria");
+		String buscar = limpiar(c.buscar());
+		long desde = (c.pagina() - 1L) * c.tamano();
+		if (vacio(c.orden())) {
+			return new Pagina(
+					conEvolucion(negocio,
+							ingredientes.listar(negocio.negocioId(), buscar, categoria, c.tamano(), desde)),
+					ingredientes.contar(negocio.negocioId(), buscar, categoria));
+		}
+		List<UUID> aumentos = historial.aumentos(negocio, buscar, categoria);
+		List<UUID> pagina = aumentos.stream().skip(desde).limit(c.tamano()).toList();
+		List<Ingrediente> insumos = ingredientes.buscar(negocio.negocioId(), pagina)
+			.stream()
+			.sorted(Comparator.comparing(i -> pagina.indexOf(i.id())))
+			.toList();
+		return new Pagina(conEvolucion(negocio, insumos), aumentos.size());
+	}
+
+	private List<InsumoListado> conEvolucion(NegocioActivo negocio, List<Ingrediente> insumos) {
+		if (!negocio.rol().alcanza(Rol.ENCARGADO)) {
+			return insumos.stream().map(i -> new InsumoListado(i, null)).toList();
+		}
+		Map<UUID, Evolucion> evoluciones = historial.evoluciones(negocio,
+				insumos.stream().map(Ingrediente::id).toList());
+		return insumos.stream()
+			.map(i -> new InsumoListado(i, evoluciones.getOrDefault(i.id(), Evolucion.SIN_ACTUALIZAR)))
+			.toList();
 	}
 
 	/** Alta; el precio, si viene, es el primer renglón del historial. */
