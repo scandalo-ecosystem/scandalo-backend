@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -17,6 +18,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -74,6 +76,10 @@ public class ServicioRevision {
 	public static final String OTRA_UNIDAD = "Hay ítems con una unidad que no se puede convertir a la de su insumo.";
 
 	private static final int ITEMS_MAXIMOS = 300;
+
+	/** Los que tienen error se completan a mano (ID-2.2). */
+	private static final Set<EstadoComprobante> REVISABLES = EnumSet.of(EstadoComprobante.POR_REVISAR,
+			EstadoComprobante.CON_ERROR);
 
 	private static final Set<String> CAMPOS = Set.of("tipo", "proveedor", "cuit", "numero", "fecha", "total",
 			"items");
@@ -142,7 +148,7 @@ public class ServicioRevision {
 		negocio.exigirRol(Rol.ENCARGADO);
 		UUID n = negocio.negocioId();
 		Encabezado e = revision.buscar(n, id).orElseThrow(ServicioRevision::noExiste);
-		exigirPorRevisar(e.estado());
+		exigirRevisable(e.estado());
 		Optional<Proveedor> proveedor = proveedor(n, elegido == null ? e.proveedorId() : elegido, e.cuitLeido());
 		UUID activo = proveedor.filter(Proveedor::activo).map(Proveedor::id).orElse(null);
 		List<InsumoVinculable> insumos = revision.insumos(n);
@@ -157,6 +163,37 @@ public class ServicioRevision {
 		return new Revision(e, activo, proveedor.filter(p -> !p.activo()).orElse(null),
 				revision.repetido(n, activo, e.tipo(), normalizar(e.numero())).map(ServicioRevision::dia).orElse(null),
 				items, insumos);
+	}
+
+	/** Formulario vacío para cargar a mano (CU-11, ID-4); no guarda nada. */
+	@Transactional(readOnly = true)
+	public Revision nuevo(NegocioActivo negocio) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		Encabezado vacio = new Encabezado(EstadoComprobante.POR_REVISAR, TipoComprobante.FACTURA, null, null, null,
+				null, null, reloj.instant(), null, null, null, List.of(), true);
+		return new Revision(vacio, null, null, null, List.of(), revision.insumos(negocio.negocioId()));
+	}
+
+	/** Crea un borrador sin archivo; acepta datos incompletos (ID-4). */
+	@Transactional
+	public UUID crear(NegocioActivo negocio, DatosRevision d) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		UUID n = negocio.negocioId();
+		Validados v = validar(d);
+		bloquearRelacionados(n, v);
+		UUID id = revision.insertarManual(n, v.datos().tipo());
+		revision.guardar(n, id, v.datos(), v.items());
+		return id;
+	}
+
+	/**
+	 * Crea y confirma a la vez: si no se puede confirmar, tampoco queda un borrador (ID-4).
+	 * @throws ErrorDeNegocio 409 si ya fue cargado (ID-3.1)
+	 */
+	public void crearConfirmado(NegocioActivo negocio, DatosRevision d) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		Validados v = validar(d);
+		confirmarTodoONada(negocio, v, () -> revision.insertarManual(negocio.negocioId(), v.datos().tipo()));
 	}
 
 	/** Guarda la revisión para seguir después; acepta datos incompletos. */
@@ -175,9 +212,12 @@ public class ServicioRevision {
 	 */
 	public void confirmar(NegocioActivo negocio, UUID id, DatosRevision d) {
 		negocio.exigirRol(Rol.ENCARGADO);
-		Validados v = validar(d);
+		confirmarTodoONada(negocio, validar(d), () -> id);
+	}
+
+	private void confirmarTodoONada(NegocioActivo negocio, Validados v, Supplier<UUID> comprobante) {
 		try {
-			transaccion.executeWithoutResult(estado -> confirmar(negocio, id, v));
+			transaccion.executeWithoutResult(estado -> confirmar(negocio, comprobante.get(), v));
 		}
 		catch (DuplicateKeyException e) {
 			// Otra persona confirmó una copia al mismo tiempo.
@@ -208,7 +248,11 @@ public class ServicioRevision {
 	 * no se traben, y devuelve la unidad de cada insumo.
 	 */
 	private Map<UUID, Unidad> bloquear(UUID negocioId, UUID id, Validados v) {
-		exigirPorRevisar(comprobantes.bloquear(negocioId, id).orElseThrow(ServicioRevision::noExiste).estado());
+		exigirRevisable(comprobantes.bloquear(negocioId, id).orElseThrow(ServicioRevision::noExiste).estado());
+		return bloquearRelacionados(negocioId, v);
+	}
+
+	private Map<UUID, Unidad> bloquearRelacionados(UUID negocioId, Validados v) {
 		if (v.datos().proveedorId() != null
 				&& proveedores.buscar(negocioId, v.datos().proveedorId()).filter(Proveedor::activo).isEmpty()) {
 			throw noExiste();
@@ -270,8 +314,8 @@ public class ServicioRevision {
 		return valor != null && valor.signum() > 0;
 	}
 
-	private static void exigirPorRevisar(EstadoComprobante estado) {
-		if (estado != EstadoComprobante.POR_REVISAR) {
+	private static void exigirRevisable(EstadoComprobante estado) {
+		if (!REVISABLES.contains(estado)) {
 			throw new ErrorDeNegocio(409, NO_SE_REVISA);
 		}
 	}

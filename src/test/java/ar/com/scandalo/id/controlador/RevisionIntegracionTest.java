@@ -33,7 +33,7 @@ import ar.com.scandalo.sg.repositorio.RepositorioNegocios;
 import ar.com.scandalo.sg.repositorio.RepositorioNegocios.NuevoNegocio;
 import ar.com.scandalo.sg.repositorio.RepositorioUsuarios;
 
-/** Revisar, guardar borrador y confirmar, con PostgreSQL (CU-10, ID-3, IN-2, IN-7, PP-2, CP-05, CP-12). */
+/** Revisar, cargar a mano, guardar borrador y confirmar, con PostgreSQL (CU-10, CU-11, ID-4, ID-3, IN-2, IN-7, PP-2, CP-05, CP-12). */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -173,7 +173,7 @@ class RevisionIntegracionTest {
 
 	private MvcTestResult pedir(HttpMethod metodo, String camino, String cuerpo) {
 		var pedido = mvc.method(metodo)
-			.uri("/comprobantes/" + camino)
+			.uri(camino.isEmpty() ? "/comprobantes" : "/comprobantes/" + camino)
 			.with(jwt().jwt(j -> j.subject(ana.toString())))
 			.header(NegocioActivo.CABECERA, resto.toString());
 		return cuerpo == null ? pedido.exchange()
@@ -457,6 +457,135 @@ class RevisionIntegracionTest {
 		assertThat(pedir(HttpMethod.GET, otra + "?proveedorId=" + nuevo, null)).bodyJson()
 			.extractingPath("$.items[0].sugerido")
 			.isNull();
+	}
+
+	private MvcTestResult crear(String datos) {
+		return pedir(HttpMethod.POST, "manuales", datos);
+	}
+
+	private MvcTestResult crearConfirmado(String datos) {
+		return pedir(HttpMethod.POST, "manuales/confirmar", datos);
+	}
+
+	private List<String> comprobantes() {
+		return jdbc.sql("select estado || ' ' || origen from public.comprobantes where negocio_id = :n order by created_at")
+			.param("n", resto)
+			.query(String.class)
+			.list();
+	}
+
+	@Test
+	void id4CargaUnaFacturaAManoYLaConfirma() {
+		assertThat(pedir(HttpMethod.GET, "nuevo", null)).hasStatusOk().bodyJson().isLenientlyEqualTo("""
+				{"tipo": "FACTURA", "origen": "MANUAL", "aMano": true, "proveedorId": null, "numero": null,
+				 "dudas": [], "repetido": null, "items": [], "insumos": [{"nombre": "Aceite de oliva"},
+				   {"nombre": "Arroz"}, {"nombre": "Harina 000", "precio": 960.00}, {"nombre": "Sal"}]}""");
+		assertThat(comprobantes()).isEmpty();
+
+		assertThat(crearConfirmado(cp051())).hasStatus(204);
+		assertThat(comprobantes()).containsExactly("CONFIRMADO MANUAL");
+		assertThat(precio(harina)).isEqualByComparingTo("980");
+		assertThat(historial()).isEqualTo(4);
+		assertThat(provistos()).hasSize(4);
+		assertThat(pedir(HttpMethod.GET, "", null)).bodyJson().isLenientlyEqualTo(
+				"{\"comprobantes\": [{\"origen\": \"MANUAL\", \"numero\": \"MM-002154\", \"estado\": \"CONFIRMADO\"}]}");
+	}
+
+	@Test
+	void id4UnRemitoAManoNoCambiaPrecios() {
+		assertThat(crearConfirmado(datos("REMITO", "R-1", "2026-01-10", null, item(harina, "25", "KG", null))))
+			.hasStatus(204);
+		assertThat(comprobantes()).containsExactly("CONFIRMADO MANUAL");
+		assertThat(historial()).isZero();
+	}
+
+	@Test
+	void id4ElBorradorAManoSeSigueDespues() {
+		MvcTestResult r = crear("{\"tipo\": \"REMITO\", \"proveedorId\": \"%s\"}".formatted(central));
+		assertThat(r).hasStatus(201);
+		UUID id = jdbc.sql("select id from public.comprobantes where negocio_id = :n").param("n", resto)
+			.query(UUID.class)
+			.single();
+		assertThat(r).bodyJson().extractingPath("$.id").isEqualTo(id.toString());
+		sinCambios(id);
+		assertThat(ver(id)).bodyJson().isLenientlyEqualTo(
+				"{\"tipo\": \"REMITO\", \"origen\": \"MANUAL\", \"aMano\": true, \"proveedorId\": \"%s\"}".formatted(central));
+		assertThat(confirmar(id, cp051())).hasStatus(204);
+		assertThat(comprobantes()).containsExactly("CONFIRMADO MANUAL");
+	}
+
+	@Test
+	void id4SiNoSePuedeConfirmarNoQuedaNada() {
+		esError(crearConfirmado(factura(item(null, "1", "KG", "1"))), 400, ServicioRevision.SIN_VINCULAR);
+		esError(crearConfirmado(datos("FACTURA", null, "2026-01-10", "1", item(harina, "1", "KG", "1"))), 400,
+				ServicioRevision.FALTA_NUMERO);
+		assertThat(comprobantes()).isEmpty();
+		assertThat(confirmar(leido(), cp051())).hasStatus(204);
+		esError(crearConfirmado(cp051()), 409, "Este comprobante ya fue cargado el 31/01/2026");
+		assertThat(comprobantes()).containsExactly("CONFIRMADO OCR");
+		assertThat(historial()).isEqualTo(4);
+	}
+
+	@Test
+	void id4LaMismaFacturaDosVecesALaVezQuedaUnaSola() {
+		List<Integer> estados = Stream.of(1, 2, 3)
+			.map(i -> CompletableFuture.supplyAsync(() -> crearConfirmado(cp051())))
+			.toList()
+			.stream()
+			.map(f -> f.join().getResponse().getStatus())
+			.sorted()
+			.toList();
+		assertThat(estados).containsExactly(204, 409, 409);
+		assertThat(comprobantes()).containsExactly("CONFIRMADO MANUAL");
+	}
+
+	/** Como lo deja el servicio OCR cuando no lo puede leer. */
+	private UUID conError() {
+		UUID id = leido(resto, null, null);
+		jdbc.sql("delete from public.comprobante_items where comprobante_id = :id").param("id", id).update();
+		jdbc.sql("""
+				update public.tareas_ocr set estado = 'ERROR', error = 'No se pudo leer', resultado = null
+				where id = (select tarea_ocr_id from public.comprobantes where id = :id)""").param("id", id).update();
+		jdbc.sql("update public.comprobantes set estado = 'CON_ERROR' where id = :id").param("id", id).update();
+		return id;
+	}
+
+	@Test
+	void cp044UnoConErrorSeCompletaAManoYConservaSuArchivo() {
+		UUID id = conError();
+		assertThat(ver(id)).hasStatusOk().bodyJson().isLenientlyEqualTo(
+				"{\"tipo\": \"FACTURA\", \"origen\": \"IMAGEN\", \"aMano\": true, \"dudas\": [], \"items\": []}");
+		assertThat(comprobantes()).containsExactly("CON_ERROR OCR");
+
+		assertThat(guardar(id, factura())).hasStatus(204);
+		assertThat(comprobantes()).containsExactly("POR_REVISAR MANUAL");
+		assertThat(ver(id)).bodyJson().isLenientlyEqualTo("{\"origen\": \"IMAGEN\", \"aMano\": true}");
+		assertThat(pedir(HttpMethod.GET, "", null)).bodyJson().extractingPath("$.comprobantes[0].motivo").isNull();
+		assertThat(confirmar(id, cp051())).hasStatus(204);
+		assertThat(estado(id)).isEqualTo("CONFIRMADO");
+	}
+
+	@Test
+	void id21UnoConErrorSeConfirmaDeUnaVez() {
+		assertThat(confirmar(conError(), cp051())).hasStatus(204);
+		assertThat(comprobantes()).containsExactly("CONFIRMADO MANUAL");
+		assertThat(historial()).isEqualTo(4);
+	}
+
+	@Test
+	void cp121LaCargaAManoRechazaLoAjenoYAlCocinero() {
+		UUID otro = negocio();
+		String insumoAjeno = factura(item(insumo(otro, "Harina", "KG", 1), "1", "KG", "1"));
+		String proveedorAjeno = cp051().replace(central.toString(), proveedor(otro, true).toString());
+		for (String ajeno : List.of(insumoAjeno, proveedorAjeno)) {
+			assertThat(crear(ajeno)).hasStatus(404);
+			assertThat(crearConfirmado(ajeno)).hasStatus(404);
+		}
+		jdbc.sql("update public.usuario_negocios set rol = 'COCINERO' where negocio_id = :n").param("n", resto).update();
+		assertThat(pedir(HttpMethod.GET, "nuevo", null)).hasStatus(403);
+		assertThat(crear(cp051())).hasStatus(403);
+		assertThat(crearConfirmado(cp051())).hasStatus(403);
+		assertThat(comprobantes()).isEmpty();
 	}
 
 	@Test

@@ -28,7 +28,7 @@ import ar.com.scandalo.id.servicio.ServicioRevision.ItemSugerido;
 import ar.com.scandalo.id.servicio.ServicioRevision.Revision;
 import ar.com.scandalo.in.dominio.Unidad;
 
-/** Pantalla «Revisar» (CU-10, ID-3). */
+/** Pantalla «Revisar» y carga a mano (CU-10, CU-11, ID-3, ID-4). */
 @RestController
 public class RevisionController {
 
@@ -39,11 +39,17 @@ public class RevisionController {
 			BigDecimal subtotal, boolean dudoso, boolean excluido, UUID ingredienteId, UUID sugerido) {
 	}
 
-	/** {@code repetido}: día en que ya se había cargado el mismo comprobante. */
+	/**
+	 * {@code repetido}: día en que ya se había cargado el mismo comprobante; {@code aMano}: no hay datos
+	 * leídos, los completa el usuario (ID-4).
+	 */
 	public record ComprobantePorRevisar(TipoComprobante tipo, Origen origen, Instant cargado, UUID proveedorId,
 			String proveedorLeido, String cuitLeido, ProveedorInactivo inactivo, String numero, LocalDate fecha,
 			BigDecimal total, BigDecimal impuestos, List<String> dudas, LocalDate repetido, List<Item> items,
-			List<InsumoVinculable> insumos) {
+			List<InsumoVinculable> insumos, boolean aMano) {
+	}
+
+	public record Creado(UUID id) {
 	}
 
 	private final ServicioRevision revision;
@@ -55,13 +61,33 @@ public class RevisionController {
 	@GetMapping("/comprobantes/{id}")
 	public ComprobantePorRevisar ver(NegocioActivo negocio, @PathVariable UUID id,
 			@RequestParam(required = false) UUID proveedorId) {
-		Revision r = revision.ver(negocio, id, proveedorId);
+		return para(revision.ver(negocio, id, proveedorId));
+	}
+
+	@GetMapping("/comprobantes/nuevo")
+	public ComprobantePorRevisar nuevo(NegocioActivo negocio) {
+		return para(revision.nuevo(negocio));
+	}
+
+	@PostMapping("/comprobantes/manuales")
+	@ResponseStatus(HttpStatus.CREATED)
+	public Creado crear(NegocioActivo negocio, @RequestBody DatosRevision datos) {
+		return new Creado(revision.crear(negocio, datos));
+	}
+
+	@PostMapping("/comprobantes/manuales/confirmar")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void crearConfirmado(NegocioActivo negocio, @RequestBody DatosRevision datos) {
+		revision.crearConfirmado(negocio, datos);
+	}
+
+	private static ComprobantePorRevisar para(Revision r) {
 		Encabezado e = r.encabezado();
 		return new ComprobantePorRevisar(e.tipo(), Origen.segun(e.archivo()), e.cargado(), r.proveedorId(),
 				e.proveedorLeido(), e.cuitLeido(),
 				r.inactivo() == null ? null : new ProveedorInactivo(r.inactivo().id(), r.inactivo().razonSocial()),
 				e.numero(), e.fecha(), e.total(), e.impuestos(), e.dudas(), r.repetido(),
-				r.items().stream().map(RevisionController::para).toList(), r.insumos());
+				r.items().stream().map(RevisionController::para).toList(), r.insumos(), e.aMano());
 	}
 
 	@PutMapping("/comprobantes/{id}")

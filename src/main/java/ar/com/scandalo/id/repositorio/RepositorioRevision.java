@@ -30,10 +30,13 @@ public class RepositorioRevision {
 	/** Renglones de compras anteriores que se miran para sugerir. */
 	private static final int COMPRAS_MIRADAS = 1000;
 
-	/** {@code proveedorLeido}, {@code cuitLeido}, {@code impuestos} y {@code dudas} vienen de la lectura. */
+	/**
+	 * {@code proveedorLeido}, {@code cuitLeido}, {@code impuestos} y {@code dudas} vienen de la lectura;
+	 * {@code aMano}, si los datos los completa el usuario (ID-4).
+	 */
 	public record Encabezado(EstadoComprobante estado, TipoComprobante tipo, UUID proveedorId, String numero,
 			LocalDate fecha, BigDecimal total, String archivo, Instant cargado, String proveedorLeido,
-			String cuitLeido, BigDecimal impuestos, List<String> dudas) {
+			String cuitLeido, BigDecimal impuestos, List<String> dudas, boolean aMano) {
 	}
 
 	/** Encabezado ya validado; lo que falta es null. */
@@ -57,7 +60,8 @@ public class RepositorioRevision {
 				select c.estado, c.tipo, c.proveedor_id, c.numero_comprobante, c.fecha_emision, c.monto_total,
 				       c.ruta_archivo, c.created_at, t.resultado ->> 'proveedor' as proveedor_leido,
 				       t.resultado ->> 'cuit' as cuit_leido, cast(t.resultado ->> 'impuestos' as numeric) as impuestos,
-				       array(select jsonb_array_elements_text(coalesce(t.resultado -> 'dudas', '[]'))) as dudas
+				       array(select jsonb_array_elements_text(coalesce(t.resultado -> 'dudas', '[]'))) as dudas,
+				       c.origen = 'MANUAL' or c.estado = 'CON_ERROR' as a_mano
 				from public.comprobantes c left join public.tareas_ocr t on t.id = c.tarea_ocr_id
 				where c.negocio_id = :negocio and c.id = :id""")
 			.param("negocio", negocioId)
@@ -129,12 +133,27 @@ public class RepositorioRevision {
 			.optional();
 	}
 
-	/** Reemplaza el encabezado, las dudas que siguen sin resolver y todos los renglones. */
+	/** Comprobante vacío, sin archivo ni tarea de lectura (ID-4). */
+	public UUID insertarManual(UUID negocioId, TipoComprobante tipo) {
+		return jdbc.sql("""
+				insert into public.comprobantes (negocio_id, tipo, estado, origen)
+				values (:negocio, :tipo, 'POR_REVISAR', 'MANUAL') returning id""")
+			.param("negocio", negocioId)
+			.param("tipo", tipo.name())
+			.query(UUID.class)
+			.single();
+	}
+
+	/**
+	 * Uno «Con error» pasa a «Por revisar» y cuenta como cargado a mano (ID-2.2). Reemplaza el encabezado, las
+	 * dudas que siguen sin resolver y todos los renglones.
+	 */
 	public void guardar(UUID negocioId, UUID id, DatosGuardados d, List<ItemRevisado> items) {
 		jdbc.sql("""
 				update public.comprobantes
 				set tipo = :tipo, proveedor_id = cast(:proveedor as uuid), numero_comprobante = :numero,
-				    fecha_emision = cast(:fecha as date), monto_total = :total
+				    fecha_emision = cast(:fecha as date), monto_total = :total, estado = 'POR_REVISAR',
+				    origen = case when estado = 'CON_ERROR' then 'MANUAL' else origen end
 				where negocio_id = :negocio and id = :id""")
 			.param("negocio", negocioId)
 			.param("id", id)
@@ -215,7 +234,7 @@ public class RepositorioRevision {
 				rs.getBigDecimal("monto_total"), rs.getString("ruta_archivo"),
 				rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("proveedor_leido"),
 				rs.getString("cuit_leido"), rs.getBigDecimal("impuestos"),
-				List.of((String[]) rs.getArray("dudas").getArray()));
+				List.of((String[]) rs.getArray("dudas").getArray()), rs.getBoolean("a_mano"));
 	}
 
 }
