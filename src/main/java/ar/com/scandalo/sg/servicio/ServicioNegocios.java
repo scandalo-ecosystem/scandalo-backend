@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
-import ar.com.scandalo.sg.dominio.Cuit;
+import ar.com.scandalo.comun.dominio.Cuit;
 import ar.com.scandalo.sg.dominio.Moneda;
 import ar.com.scandalo.sg.dominio.Rubro;
 import ar.com.scandalo.sg.repositorio.RepositorioNegocios;
@@ -26,7 +26,7 @@ public class ServicioNegocios {
 
 	public static final String NOMBRE_LARGO = "El nombre puede tener hasta 120 caracteres.";
 
-	public static final String CUIT_INVALIDO = "El CUIT no es válido. Revisá los 11 números.";
+	public static final String CUIT_INVALIDO = Cuit.INVALIDO;
 
 	/** Datos del formulario tal como llegan de la web. */
 	public record DatosNegocio(String nombre, String rubro, String cuit, String moneda, String plan) {
