@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
@@ -20,6 +21,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
+import ar.com.scandalo.comun.seguridad.Consentimientos;
 import ar.com.scandalo.sg.servicio.ClienteAuth;
 import ar.com.scandalo.sg.servicio.ServicioRecuperacion;
 import ar.com.scandalo.sg.servicio.ServicioRegistro;
@@ -249,6 +251,47 @@ public class ClienteAuthSupabase implements ClienteAuth {
 			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
 		}
 		return usuario.get("email").toString();
+	}
+
+	@Override
+	public void guardarConsentimiento(String tokenAcceso, Instant consentimiento) {
+		cuenta(HttpMethod.PUT, tokenAcceso, Map.of("data", Map.of(Consentimientos.CLAVE, consentimiento.toString())));
+	}
+
+	@Override
+	public boolean tieneConsentimiento(String tokenAcceso) {
+		Map<?, ?> usuario = cuenta(HttpMethod.GET, tokenAcceso, null);
+		return usuario.get("user_metadata") instanceof Map<?, ?> m && m.get(Consentimientos.CLAVE) != null;
+	}
+
+	/** Lee o modifica la cuenta de la persona con su propio token. */
+	private Map<?, ?> cuenta(HttpMethod metodo, String tokenAcceso, Map<String, Object> cambios) {
+		Map<?, ?> usuario;
+		try {
+			var pedido = http.method(metodo)
+				.uri(uri("/auth/v1/user", null, null))
+				.header("apikey", clavePublica)
+				.header("Authorization", "Bearer " + tokenAcceso);
+			if (cambios != null) {
+				pedido.contentType(MediaType.APPLICATION_JSON).body(cambios);
+			}
+			usuario = pedido.retrieve().onStatus(HttpStatusCode::isError, (req, res) -> {
+				int estado = res.getStatusCode().value();
+				if (estado == 401 || estado == 403) {
+					throw new ErrorDeNegocio(401, SESION_VENCIDA);
+				}
+				log.warn("Supabase Auth rechazó {} de la cuenta: {} {}", metodo, estado, cuerpo(res));
+				throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+			}).body(Map.class);
+		}
+		catch (RestClientException e) {
+			log.warn("Supabase Auth no respondió a {} de la cuenta", metodo, e);
+			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+		}
+		if (usuario == null) {
+			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+		}
+		return usuario;
 	}
 
 	@Override

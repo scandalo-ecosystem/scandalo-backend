@@ -93,7 +93,9 @@ class PerfilIntegracionTest {
 	private MvcTestResult pedir(HttpMethod metodo, String uri, String cuerpo) {
 		return mvc.method(metodo)
 			.uri(uri)
-			.with(jwt().jwt(j -> j.tokenValue("propio").subject(ana.toString()).claim("email", correo)))
+			.with(jwt().jwt(j -> j.tokenValue("propio").subject(ana.toString())
+				.claim("email", correo)
+				.claim("user_metadata", java.util.Map.of("consentimiento_at", "2026-12-22T12:00:00Z"))))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(cuerpo)
 			.exchange();

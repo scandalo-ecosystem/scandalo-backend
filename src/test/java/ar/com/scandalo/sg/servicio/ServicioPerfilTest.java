@@ -81,7 +81,7 @@ class ServicioPerfilTest {
 	void sg7PerfilConNegociosYBloqueo() {
 		when(perfiles.negociosComoUnicoDueno(ID)).thenReturn(List.of("Donato Resto"));
 
-		ServicioPerfil.Perfil p = servicio.perfil(ID);
+		ServicioPerfil.Perfil p = servicio.perfil(ID, java.util.List.of());
 
 		assertThat(p.nombre()).isEqualTo("Ana");
 		assertThat(p.recibeResumen()).isTrue();

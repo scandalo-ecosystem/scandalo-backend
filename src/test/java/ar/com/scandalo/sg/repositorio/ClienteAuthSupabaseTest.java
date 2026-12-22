@@ -268,4 +268,42 @@ class ClienteAuthSupabaseTest {
 			.isInstanceOfSatisfying(ErrorDeNegocio.class, e -> assertThat(e.estado()).isEqualTo(503));
 	}
 
+	@Test
+	void sg1GuardaElConsentimientoEnLaCuenta() {
+		servidor.expect(requestTo(BASE + "/user"))
+			.andExpect(method(HttpMethod.PUT))
+			.andExpect(header("Authorization", "Bearer propio"))
+			.andExpect(content().json("""
+					{"data": {"consentimiento_at": "2026-12-22T12:00:00Z"}}"""))
+			.andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+		cliente.guardarConsentimiento("propio", java.time.Instant.parse("2026-12-22T12:00:00Z"));
+		servidor.verify();
+	}
+
+	@Test
+	void sg1ConsultaElConsentimientoEnLaCuenta() {
+		servidor.expect(requestTo(BASE + "/user"))
+			.andExpect(method(HttpMethod.GET))
+			.andRespond(withSuccess("""
+					{"user_metadata": {"consentimiento_at": "2026-12-22T12:00:00Z"}}""", MediaType.APPLICATION_JSON));
+		servidor.expect(requestTo(BASE + "/user"))
+			.andRespond(withSuccess("""
+					{"user_metadata": {}}""", MediaType.APPLICATION_JSON));
+
+		assertThat(cliente.tieneConsentimiento("propio")).isTrue();
+		assertThat(cliente.tieneConsentimiento("propio")).isFalse();
+	}
+
+	@Test
+	void sg1SinRespuestaDeSupabaseNoSeDaPorAceptado() {
+		servidor.expect(requestTo(BASE + "/user")).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+		servidor.expect(requestTo(BASE + "/user")).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+		assertThatThrownBy(() -> cliente.tieneConsentimiento("viejo"))
+			.isInstanceOfSatisfying(ErrorDeNegocio.class, e -> assertThat(e.estado()).isEqualTo(401));
+		assertThatThrownBy(() -> cliente.tieneConsentimiento("propio"))
+			.isInstanceOfSatisfying(ErrorDeNegocio.class, e -> assertThat(e.estado()).isEqualTo(503));
+	}
+
 }

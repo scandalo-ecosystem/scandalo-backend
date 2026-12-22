@@ -43,6 +43,12 @@ public interface ClienteAuth {
 	 */
 	String cambiarContrasena(String tokenAcceso, String contrasena);
 
+	/** Guarda la aceptación de los documentos legales en los metadatos de la cuenta (SG-1). */
+	void guardarConsentimiento(String tokenAcceso, Instant consentimiento);
+
+	/** Consulta en la cuenta, y no en el token, si la aceptación ya está guardada. */
+	boolean tieneConsentimiento(String tokenAcceso);
+
 	/** Revoca la sesión de este dispositivo. */
 	void salir(String tokenAcceso);
 

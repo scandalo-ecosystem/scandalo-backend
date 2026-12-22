@@ -131,7 +131,7 @@ class SesionControllerTest {
 	@Test
 	void meDevuelveElUsuarioDelToken() {
 		when(usuarios.actual(ID, "ana@ejemplo.com", Map.of("nombre", "Ana")))
-			.thenReturn(new Usuario(ID, "ana@ejemplo.com", "Ana"));
+			.thenReturn(new Usuario(ID, "ana@ejemplo.com", "Ana", null));
 
 		assertThat(mvc.get()
 			.uri("/me")

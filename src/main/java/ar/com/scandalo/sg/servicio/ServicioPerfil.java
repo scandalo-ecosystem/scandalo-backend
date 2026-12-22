@@ -32,9 +32,12 @@ public class ServicioPerfil {
 	public record NegocioDelPerfil(UUID id, String nombre, Rol rol) {
 	}
 
-	/** Lo que muestra «Mi perfil»; unicoDuenoDe trae los negocios que bloquean la baja. */
-	public record Perfil(String nombre, String email, boolean recibeResumen, List<NegocioDelPerfil> negocios,
-			List<String> unicoDuenoDe) {
+	/**
+	 * Lo que muestra «Mi perfil»; unicoDuenoDe trae los negocios que bloquean la baja, y conGoogle y
+	 * conContrasena, las formas de ingreso.
+	 */
+	public record Perfil(String nombre, String email, String foto, boolean conGoogle, boolean conContrasena,
+			boolean recibeResumen, List<NegocioDelPerfil> negocios, List<String> unicoDuenoDe) {
 	}
 
 	public record NegocioDescargado(String nombre, String rol) {
@@ -64,9 +67,12 @@ public class ServicioPerfil {
 		this.cuentas = cuentas;
 	}
 
-	public Perfil perfil(UUID usuarioId) {
+	/** @param formasDeIngreso proveedores del token; sin ese dato se toma que ingresa con contraseña */
+	public Perfil perfil(UUID usuarioId, List<String> formasDeIngreso) {
 		DatosUsuario u = perfiles.buscar(usuarioId);
-		return new Perfil(u.nombre(), u.email(), u.recibeResumen(),
+		boolean conGoogle = formasDeIngreso.contains("google");
+		return new Perfil(u.nombre(), u.email(), u.fotoUrl(), conGoogle,
+				!conGoogle || formasDeIngreso.contains("email"), u.recibeResumen(),
 				negocios.delUsuario(usuarioId)
 					.stream()
 					.map(n -> new NegocioDelPerfil(n.id(), n.nombre(), n.rol()))

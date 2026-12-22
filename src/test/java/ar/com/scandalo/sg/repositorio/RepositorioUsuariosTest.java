@@ -63,7 +63,7 @@ class RepositorioUsuariosTest {
 		String correo = "buscar-" + id + "@ejemplo.com";
 		usuarios.insertar(id, correo, "Ana", Instant.now());
 
-		assertThat(usuarios.buscar(id)).contains(new RepositorioUsuarios.Usuario(id, correo, "Ana"));
+		assertThat(usuarios.buscar(id)).contains(new RepositorioUsuarios.Usuario(id, correo, "Ana", null));
 		assertThat(usuarios.buscar(UUID.randomUUID())).isEmpty();
 	}
 

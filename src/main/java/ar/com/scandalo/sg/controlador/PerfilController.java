@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import ar.com.scandalo.comun.seguridad.Consentimientos;
 import ar.com.scandalo.sg.servicio.ServicioPerfil;
 import ar.com.scandalo.sg.servicio.ServicioPerfil.DatosPersonales;
 import ar.com.scandalo.sg.servicio.ServicioPerfil.Perfil;
@@ -45,7 +46,7 @@ public class PerfilController {
 
 	@GetMapping("/me/perfil")
 	public Perfil perfil(@AuthenticationPrincipal Jwt jwt) {
-		return perfiles.perfil(id(jwt));
+		return perfiles.perfil(id(jwt), Consentimientos.formasDeIngreso(jwt));
 	}
 
 	@PatchMapping("/me")

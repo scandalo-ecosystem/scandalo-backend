@@ -1,5 +1,7 @@
 package ar.com.scandalo.comun.seguridad;
 
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -17,18 +19,25 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Un token emitido antes de la baja sigue siendo válido hasta que vence: toda solicitud con sesión
- * comprueba que la cuenta no esté eliminada y responde 401 (SG-7).
+ * comprueba que la cuenta no esté eliminada y responde 401 (SG-7). También exige la aceptación de los
+ * documentos legales, con 403, salvo para aceptarlos, cancelar o cerrar la sesión (SG-1).
  */
 @Configuration
 public class CuentaVigenteConfig implements WebMvcConfigurer {
 
 	public static final String CUENTA_ELIMINADA = "Esta cuenta fue eliminada.";
 
+	private static final Set<String> SIN_CONSENTIMIENTO = Set.of("/me/consentimiento", "/auth/salir");
+
 	private final ObjectProvider<CuentasEliminadas> cuentas;
 
+	private final ObjectProvider<Consentimientos> consentimientos;
+
 	/** Con ObjectProvider, las pruebas de controlador no tienen que cargar el repositorio. */
-	public CuentaVigenteConfig(ObjectProvider<CuentasEliminadas> cuentas) {
+	public CuentaVigenteConfig(ObjectProvider<CuentasEliminadas> cuentas,
+			ObjectProvider<Consentimientos> consentimientos) {
 		this.cuentas = cuentas;
+		this.consentimientos = consentimientos;
 	}
 
 	@Override
@@ -43,6 +52,13 @@ public class CuentaVigenteConfig implements WebMvcConfigurer {
 							throw new ErrorDeNegocio(401, CUENTA_ELIMINADA);
 						}
 					});
+					if (!SIN_CONSENTIMIENTO.contains(req.getRequestURI())) {
+						consentimientos.ifAvailable(c -> {
+							if (c.pendiente(jwt)) {
+								throw new ErrorDeNegocio(403, Consentimientos.MENSAJE, List.of(Consentimientos.FALTA));
+							}
+						});
+					}
 				}
 				return true;
 			}
