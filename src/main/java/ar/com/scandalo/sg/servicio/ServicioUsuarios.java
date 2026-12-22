@@ -35,7 +35,9 @@ public class ServicioUsuarios {
 			String nombre = m.get("nombre") instanceof String n && !n.isBlank() ? n : correo.substring(0, correo.indexOf('@'));
 			Instant consentimiento = m.get("consentimiento_at") instanceof String c ? Instant.parse(c) : reloj.instant();
 			usuarios.insertar(id, correo, nombre, consentimiento);
-			return new Usuario(id, correo, nombre);
+			// Se vuelve a leer: pudo crearla otra solicitud. Si sigue faltando, el correo es de otra cuenta.
+			return usuarios.buscar(id)
+				.orElseThrow(() -> new IllegalStateException("El correo de la cuenta " + id + " ya está en otro usuario"));
 		});
 	}
 

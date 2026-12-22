@@ -52,7 +52,8 @@ class ServicioUsuariosTest {
 
 	@Test
 	void creaLaFilaFaltanteConLosMetadatosDelRegistro() {
-		when(usuarios.buscar(ID)).thenReturn(Optional.empty());
+		when(usuarios.buscar(ID)).thenReturn(Optional.empty())
+			.thenReturn(Optional.of(new Usuario(ID, "ana@ejemplo.com", "Ana Pérez")));
 
 		Usuario u = servicio.actual(ID, "Ana@Ejemplo.com",
 				Map.of("nombre", "Ana Pérez", "consentimiento_at", "2026-12-21T15:00:00Z"));
@@ -63,10 +64,19 @@ class ServicioUsuariosTest {
 
 	@Test
 	void sinMetadatosUsaLaParteDelCorreo() {
-		when(usuarios.buscar(ID)).thenReturn(Optional.empty());
+		when(usuarios.buscar(ID)).thenReturn(Optional.empty())
+			.thenReturn(Optional.of(new Usuario(ID, "ana@ejemplo.com", "ana")));
 
 		assertThat(servicio.actual(ID, "ana@ejemplo.com", null).nombre()).isEqualTo("ana");
 		verify(usuarios).insertar(ID, "ana@ejemplo.com", "ana", AHORA);
+	}
+
+	@Test
+	void siElCorreoEsDeOtroUsuarioFalla() {
+		when(usuarios.buscar(ID)).thenReturn(Optional.empty());
+
+		org.assertj.core.api.Assertions.assertThatIllegalStateException()
+			.isThrownBy(() -> servicio.actual(ID, "ana@ejemplo.com", null));
 	}
 
 }

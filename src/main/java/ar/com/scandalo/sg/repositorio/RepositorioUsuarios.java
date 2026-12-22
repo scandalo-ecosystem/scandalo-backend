@@ -33,12 +33,15 @@ public class RepositorioUsuarios {
 			.single();
 	}
 
-	/** Inserta el usuario; si ya existe con ese id (reintento del registro), no hace nada. */
+	/**
+	 * Inserta el usuario; si ya existe (reintento del registro o dos solicitudes simultáneas), no hace
+	 * nada. Sin nombrar la restricción: dos altas a la vez también chocan en el correo.
+	 */
 	public void insertar(UUID id, String email, String nombre, Instant consentimiento) {
 		jdbc.sql("""
 				insert into public.usuarios (id, email, nombre, consentimiento_at)
 				values (:id, :email, :nombre, :consentimiento)
-				on conflict (id) do nothing""")
+				on conflict do nothing""")
 			.param("id", id)
 			.param("email", email)
 			.param("nombre", nombre)

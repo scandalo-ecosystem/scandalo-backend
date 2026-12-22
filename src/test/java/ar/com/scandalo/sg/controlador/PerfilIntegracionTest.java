@@ -210,4 +210,22 @@ class PerfilIntegracionTest {
 		assertThat(mvc.get().uri("/me/datos")).hasStatus(401);
 	}
 
+	/** La web pide /me y /me/perfil a la vez: las dos encuentran la fila faltante y la quieren crear. */
+	@Test
+	void primerasSolicitudesSimultaneasNoFallanAlCrearLaFila() throws Exception {
+		try (var hilos = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+			for (int vuelta = 0; vuelta < 10; vuelta++) {
+				ana = UUID.randomUUID();
+				correo = ana + "@ejemplo.com";
+				var pedidos = java.util.stream.IntStream.range(0, 8)
+					.<java.util.concurrent.Callable<Integer>>mapToObj(
+							i -> () -> ver(i % 2 == 0 ? "/me" : "/me/perfil").getResponse().getStatus())
+					.toList();
+				for (var r : hilos.invokeAll(pedidos)) {
+					assertThat(r.get()).isEqualTo(200);
+				}
+			}
+		}
+	}
+
 }
