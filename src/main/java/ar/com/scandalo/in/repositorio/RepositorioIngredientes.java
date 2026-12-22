@@ -139,15 +139,18 @@ public class RepositorioIngredientes {
 			.update();
 	}
 
-	/** Cambia el costo vigente y agrega el precio al historial (IN-2). */
+	/**
+	 * Cambia el costo vigente y agrega el precio al historial (IN-2). La fecha es la del cambio y no la del
+	 * inicio de la transacción: así el último renglón siempre es el costo vigente.
+	 */
 	public void registrarPrecio(UUID negocioId, UUID id, BigDecimal precio, OrigenPrecio origen, UUID usuarioId) {
 		jdbc.sql("""
 				with cambiado as (
 				    update public.ingredientes set costo_unitario_actual = :precio
 				    where negocio_id = :negocio and id = :id
 				    returning id)
-				insert into public.historial_precios (ingrediente_id, precio_unitario, origen, usuario_id)
-				select id, :precio, :origen, :usuario from cambiado""")
+				insert into public.historial_precios (ingrediente_id, precio_unitario, origen, usuario_id, fecha_registro)
+				select id, :precio, :origen, :usuario, clock_timestamp() from cambiado""")
 			.param("negocio", negocioId)
 			.param("id", id)
 			.param("precio", precio)

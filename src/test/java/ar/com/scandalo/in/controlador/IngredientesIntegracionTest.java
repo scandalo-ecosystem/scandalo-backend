@@ -6,6 +6,8 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -368,6 +370,23 @@ class IngredientesIntegracionTest {
 				ajeno))).hasStatus(404);
 		assertThat(historial(propio)).hasSize(1);
 		assertThat(historial(sal)).hasSize(1);
+	}
+
+	@Test
+	void in2ElHistorialSigueElOrdenDeLosCambios() {
+		UUID harina = insumo("Harina", "DESPENSA", "5");
+		String cambios = IntStream.rangeClosed(1, 6)
+			.mapToObj(n -> "{\"id\": \"%s\", \"precio\": %d0}".formatted(harina, n))
+			.collect(Collectors.joining(",", "[", "]"));
+
+		assertThat(precios(cambios)).hasStatus(204);
+
+		assertThat(jdbc.sql("""
+				select cast(precio_unitario as int) from public.historial_precios
+				where ingrediente_id = :id order by fecha_registro, id""")
+			.param("id", harina)
+			.query(Integer.class)
+			.list()).containsExactly(5, 10, 20, 30, 40, 50, 60);
 	}
 
 }
