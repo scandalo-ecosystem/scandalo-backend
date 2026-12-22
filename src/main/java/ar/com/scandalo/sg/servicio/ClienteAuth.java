@@ -1,15 +1,40 @@
 package ar.com.scandalo.sg.servicio;
 
+import java.time.Instant;
 import java.util.UUID;
 
 /** Servicio de autenticación externo (Supabase Auth). */
 public interface ClienteAuth {
 
+	/** Tokens de una sesión iniciada. */
+	record Sesion(String tokenAcceso, String tokenRenovacion, Instant vence, UUID usuarioId) {
+	}
+
+	/** Resultado de validar correo y contraseña. */
+	enum Resultado {
+		CORRECTO, CREDENCIALES_INVALIDAS, SIN_VERIFICAR
+	}
+
+	record Ingreso(Resultado resultado, Sesion sesion) {
+	}
+
 	/**
-	 * Crea la cuenta pendiente de verificación y hace enviar el correo con el enlace.
+	 * Crea la cuenta pendiente de verificación y hace enviar el correo con el enlace. Guarda el nombre y
+	 * la fecha de consentimiento en los metadatos de la cuenta.
 	 * @return el identificador de la cuenta, que es también el id del usuario
-	 * @throws ar.com.scandalo.comun.error.ErrorDeNegocio si el correo ya tiene cuenta o el servicio falla
 	 */
-	UUID registrar(String email, String contrasena, String nombre);
+	UUID registrar(String email, String contrasena, String nombre, Instant consentimiento);
+
+	/** Valida correo y contraseña. */
+	Ingreso ingresar(String email, String contrasena);
+
+	/** Renueva la sesión con el token de renovación; error 401 si ya no sirve. */
+	Sesion renovar(String tokenRenovacion);
+
+	/** Envía otra vez el correo de verificación de una cuenta sin confirmar. */
+	void reenviarVerificacion(String email);
+
+	/** Revoca la sesión de este dispositivo. */
+	void salir(String tokenAcceso);
 
 }

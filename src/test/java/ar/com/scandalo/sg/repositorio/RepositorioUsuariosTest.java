@@ -57,4 +57,14 @@ class RepositorioUsuariosTest {
 			.query(Integer.class).single()).isEqualTo(1);
 	}
 
+	@Test
+	void buscaPorId() {
+		UUID id = UUID.randomUUID();
+		String correo = "buscar-" + id + "@ejemplo.com";
+		usuarios.insertar(id, correo, "Ana", Instant.now());
+
+		assertThat(usuarios.buscar(id)).contains(new RepositorioUsuarios.Usuario(id, correo, "Ana"));
+		assertThat(usuarios.buscar(UUID.randomUUID())).isEmpty();
+	}
+
 }

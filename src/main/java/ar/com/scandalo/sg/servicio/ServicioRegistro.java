@@ -47,8 +47,9 @@ public class ServicioRegistro {
 		if (usuarios.existeCorreo(correo)) {
 			throw new ErrorDeNegocio(409, CORREO_REGISTRADO);
 		}
-		UUID id = clienteAuth.registrar(correo, contrasena, nombreLimpio);
-		usuarios.insertar(id, correo, nombreLimpio, reloj.instant());
+		java.time.Instant ahora = reloj.instant();
+		UUID id = clienteAuth.registrar(correo, contrasena, nombreLimpio, ahora);
+		usuarios.insertar(id, correo, nombreLimpio, ahora);
 	}
 
 }

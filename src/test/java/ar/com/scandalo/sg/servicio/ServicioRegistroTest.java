@@ -48,7 +48,7 @@ class ServicioRegistroTest {
 	@Test
 	void creaLaCuentaYGuardaElUsuarioConElConsentimiento() {
 		when(usuarios.existeCorreo("ana@ejemplo.com")).thenReturn(false);
-		when(clienteAuth.registrar("ana@ejemplo.com", "Cocina2026", "Ana Pérez")).thenReturn(ID);
+		when(clienteAuth.registrar("ana@ejemplo.com", "Cocina2026", "Ana Pérez", AHORA)).thenReturn(ID);
 
 		servicio.registrar(" Ana@Ejemplo.com ", "Cocina2026", " Ana Pérez ", true);
 
@@ -64,13 +64,13 @@ class ServicioRegistroTest {
 				assertThat(e.estado()).isEqualTo(409);
 				assertThat(e.getMessage()).isEqualTo(ServicioRegistro.CORREO_REGISTRADO);
 			});
-		verify(clienteAuth, never()).registrar(anyString(), anyString(), anyString());
+		verify(clienteAuth, never()).registrar(anyString(), anyString(), anyString(), any());
 	}
 
 	@Test
 	void supabaseInformaCorreoExistenteDevuelveElMismoMensaje() {
 		when(usuarios.existeCorreo("ana@ejemplo.com")).thenReturn(false);
-		when(clienteAuth.registrar(anyString(), anyString(), anyString()))
+		when(clienteAuth.registrar(anyString(), anyString(), anyString(), any()))
 			.thenThrow(new ErrorDeNegocio(409, ServicioRegistro.CORREO_REGISTRADO));
 
 		assertThatThrownBy(() -> servicio.registrar("ana@ejemplo.com", "Cocina2026", "Ana", true))
@@ -85,7 +85,7 @@ class ServicioRegistroTest {
 				assertThat(e.estado()).isEqualTo(400);
 				assertThat(e.getMessage()).isEqualTo(ServicioRegistro.FALTA_ACEPTACION);
 			});
-		verify(clienteAuth, never()).registrar(anyString(), anyString(), anyString());
+		verify(clienteAuth, never()).registrar(anyString(), anyString(), anyString(), any());
 	}
 
 	@Test
@@ -95,13 +95,13 @@ class ServicioRegistroTest {
 				assertThat(e.estado()).isEqualTo(400);
 				assertThat(e.detalles()).containsExactly(ReglaContrasena.FALTA_NUMERO);
 			});
-		verify(clienteAuth, never()).registrar(anyString(), anyString(), anyString());
+		verify(clienteAuth, never()).registrar(anyString(), anyString(), anyString(), any());
 	}
 
 	@Test
 	void reintentoConElMismoIdNoDuplicaElUsuario() {
 		when(usuarios.existeCorreo("ana@ejemplo.com")).thenReturn(false);
-		when(clienteAuth.registrar(anyString(), anyString(), anyString())).thenReturn(ID);
+		when(clienteAuth.registrar(anyString(), anyString(), anyString(), any())).thenReturn(ID);
 
 		servicio.registrar("ana@ejemplo.com", "Cocina2026", "Ana", true);
 		servicio.registrar("ana@ejemplo.com", "Cocina2026", "Ana", true);

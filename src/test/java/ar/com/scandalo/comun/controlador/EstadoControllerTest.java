@@ -10,6 +10,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 /** Recurso de estado que consulta Render antes de dirigir tráfico (Arquitectura 4.2). */
 @WebMvcTest(EstadoController.class)
+@org.springframework.context.annotation.Import(ar.com.scandalo.comun.seguridad.SeguridadConfig.class)
 @TestPropertySource(properties = "scandalo.version=9.9.9")
 class EstadoControllerTest {
 

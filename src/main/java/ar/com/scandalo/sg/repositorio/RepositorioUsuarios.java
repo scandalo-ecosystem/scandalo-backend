@@ -2,6 +2,7 @@ package ar.com.scandalo.sg.repositorio;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -13,6 +14,10 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class RepositorioUsuarios {
+
+	/** Datos del usuario que ve la web. */
+	public record Usuario(UUID id, String email, String nombre) {
+	}
 
 	private final JdbcClient jdbc;
 
@@ -39,6 +44,13 @@ public class RepositorioUsuarios {
 			.param("nombre", nombre)
 			.param("consentimiento", Timestamp.from(consentimiento))
 			.update();
+	}
+
+	public Optional<Usuario> buscar(UUID id) {
+		return jdbc.sql("select id, email, nombre from public.usuarios where id = :id")
+			.param("id", id)
+			.query((rs, n) -> new Usuario(rs.getObject("id", UUID.class), rs.getString("email"), rs.getString("nombre")))
+			.optional();
 	}
 
 }

@@ -22,6 +22,7 @@ import ar.com.scandalo.sg.servicio.ServicioRegistro;
 
 /** POST /auth/registrar (CU-01 S-1, SG-1, SG-1.3, E-2, E-4). */
 @WebMvcTest(RegistroController.class)
+@org.springframework.context.annotation.Import(ar.com.scandalo.comun.seguridad.SeguridadConfig.class)
 class RegistroControllerTest {
 
 	private static final String VALIDA = """
