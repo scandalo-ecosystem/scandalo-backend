@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,8 +39,8 @@ public class ComprobantesController {
 	}
 
 	public record RenglonComprobante(UUID id, TipoComprobante tipo, String numero, String proveedor, String cuit,
-			String rubro, LocalDate fecha, BigDecimal total, EstadoComprobante estado, Origen origen,
-			Instant cargado) {
+			String rubro, LocalDate fecha, BigDecimal total, EstadoComprobante estado, String motivo,
+			Origen origen, Instant cargado) {
 	}
 
 	public record PaginaComprobantes(List<RenglonComprobante> comprobantes, int encontrados) {
@@ -76,11 +77,17 @@ public class ComprobantesController {
 		return new Enlace(comprobantes.enlace(negocio, id));
 	}
 
+	@DeleteMapping("/comprobantes/{id}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void descartar(NegocioActivo negocio, @PathVariable UUID id) {
+		comprobantes.descartar(negocio, id);
+	}
+
 	private static RenglonComprobante para(Renglon r) {
 		Origen origen = r.archivo() == null ? Origen.MANUAL
 				: r.archivo().endsWith(".pdf") ? Origen.PDF : Origen.IMAGEN;
 		return new RenglonComprobante(r.id(), r.tipo(), r.numero(), r.proveedor(), r.cuit(), r.rubro(), r.fecha(),
-				r.total(), r.estado(), origen, r.cargado());
+				r.total(), r.estado(), r.motivo(), origen, r.cargado());
 	}
 
 }

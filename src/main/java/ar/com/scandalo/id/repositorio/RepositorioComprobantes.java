@@ -24,14 +24,23 @@ public class RepositorioComprobantes {
 	public record Filtro(String texto, EstadoComprobante estado) {
 	}
 
-	/** {@code archivo} es la ruta del original; null si se cargó a mano. */
+	/**
+	 * {@code archivo} es la ruta del original; null si se cargó a mano. {@code motivo} dice por qué quedó con
+	 * error.
+	 */
 	public record Renglon(UUID id, TipoComprobante tipo, String numero, String proveedor, String cuit, String rubro,
-			LocalDate fecha, BigDecimal total, EstadoComprobante estado, String archivo, Instant cargado) {
+			LocalDate fecha, BigDecimal total, EstadoComprobante estado, String motivo, String archivo,
+			Instant cargado) {
+	}
+
+	/** Lo que hace falta para descartarlo. */
+	public record Descartable(EstadoComprobante estado, UUID tarea, String archivo) {
 	}
 
 	private static final String FILTRO = """
 
 			from public.comprobantes c left join public.proveedores p on p.id = c.proveedor_id
+			left join public.tareas_ocr t on t.id = c.tarea_ocr_id
 			where c.negocio_id = :negocio
 			and (cast(:estado as text) is null or c.estado = :estado)
 			and (:texto = '' or strpos(%1$s, %3$s) > 0 or strpos(%2$s, %3$s) > 0)"""
@@ -67,7 +76,8 @@ public class RepositorioComprobantes {
 	public List<Renglon> listar(UUID negocioId, Filtro f, int limite, long desde) {
 		return filtrar("""
 				select c.id, c.tipo, c.numero_comprobante, p.razon_social, p.cuit, p.rubro, c.fecha_emision,
-				       c.monto_total, c.estado, c.ruta_archivo, c.created_at""" + FILTRO
+				       c.monto_total, c.estado,
+				       case when c.estado = 'CON_ERROR' then t.error end as motivo, c.ruta_archivo, c.created_at""" + FILTRO
 				+ " order by c.created_at desc, c.id limit :limite offset :desde", negocioId, f)
 			.param("limite", limite)
 			.param("desde", desde)
@@ -75,7 +85,8 @@ public class RepositorioComprobantes {
 					rs.getString("numero_comprobante"), rs.getString("razon_social"), rs.getString("cuit"),
 					rs.getString("rubro"), rs.getObject("fecha_emision", LocalDate.class),
 					rs.getBigDecimal("monto_total"), EstadoComprobante.valueOf(rs.getString("estado")),
-					rs.getString("ruta_archivo"), rs.getObject("created_at", OffsetDateTime.class).toInstant()))
+					rs.getString("motivo"), rs.getString("ruta_archivo"),
+					rs.getObject("created_at", OffsetDateTime.class).toInstant()))
 			.list();
 	}
 
@@ -92,6 +103,30 @@ public class RepositorioComprobantes {
 			.param("id", id)
 			.query(String.class)
 			.optional();
+	}
+
+	/** Lo bloquea hasta el final de la transacción, para que nadie lo confirme mientras se descarta. */
+	public Optional<Descartable> bloquear(UUID negocioId, UUID id) {
+		return jdbc.sql("""
+				select estado, tarea_ocr_id, ruta_archivo from public.comprobantes
+				where negocio_id = :negocio and id = :id for update""")
+			.param("negocio", negocioId)
+			.param("id", id)
+			.query((rs, i) -> new Descartable(EstadoComprobante.valueOf(rs.getString("estado")),
+					rs.getObject("tarea_ocr_id", UUID.class), rs.getString("ruta_archivo")))
+			.optional();
+	}
+
+	/** Borra el comprobante con sus ítems y su tarea de lectura. */
+	public void borrar(UUID negocioId, UUID id, UUID tareaId) {
+		jdbc.sql("delete from public.comprobantes where negocio_id = :negocio and id = :id")
+			.param("negocio", negocioId)
+			.param("id", id)
+			.update();
+		jdbc.sql("delete from public.tareas_ocr where negocio_id = :negocio and id = cast(:tarea as uuid)")
+			.param("negocio", negocioId)
+			.param("tarea", tareaId)
+			.update();
 	}
 
 	private JdbcClient.StatementSpec filtrar(String sql, UUID negocioId, Filtro f) {

@@ -38,6 +38,7 @@ import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.id.dominio.TipoArchivo;
 import ar.com.scandalo.id.servicio.AlmacenArchivos;
 import ar.com.scandalo.id.servicio.AlmacenArchivos.NoDisponible;
+import ar.com.scandalo.id.servicio.LectorOcr;
 import ar.com.scandalo.id.servicio.ServicioComprobantes;
 import ar.com.scandalo.sg.dominio.Moneda;
 import ar.com.scandalo.sg.dominio.Rubro;
@@ -67,6 +68,9 @@ class ComprobantesIntegracionTest {
 
 	@MockitoBean
 	private AlmacenArchivos almacen;
+
+	@MockitoBean
+	private LectorOcr lector;
 
 	private UUID ana;
 
@@ -208,6 +212,7 @@ class ComprobantesIntegracionTest {
 		assertThat(cargar("REMITO", null, fotos(10))).hasStatus(202);
 		assertThat(cuantos("tareas_ocr")).isEqualTo(10);
 		assertThat(cuantos("comprobantes")).isEqualTo(10);
+		verify(lector).despertar();
 	}
 
 	@Test
@@ -250,6 +255,7 @@ class ComprobantesIntegracionTest {
 		ArgumentCaptor<List<String>> rutas = ArgumentCaptor.forClass(List.class);
 		verify(almacen).borrar(rutas.capture());
 		assertThat(rutas.getValue()).hasSize(2);
+		verify(lector, never()).despertar();
 	}
 
 	@Test
@@ -305,6 +311,88 @@ class ComprobantesIntegracionTest {
 		verify(almacen, never()).enlace(anyString());
 	}
 
+	private MvcTestResult descartar(UUID id) {
+		return mvc.delete()
+			.uri("/comprobantes/" + id)
+			.with(jwt().jwt(j -> j.subject(ana.toString())))
+			.header(NegocioActivo.CABECERA, resto.toString())
+			.exchange();
+	}
+
+	/** Un comprobante cargado, como lo deja el servicio OCR. */
+	private UUID leido(String estado, String error) {
+		assertThat(cargar("FACTURA", null, jpg(100))).hasStatus(202);
+		UUID id = jdbc.sql("""
+				update public.comprobantes set estado = :e where negocio_id = :n and estado = 'EN_PROCESO'
+				returning id""")
+			.param("e", estado)
+			.param("n", resto)
+			.query(UUID.class)
+			.single();
+		jdbc.sql("""
+				update public.tareas_ocr set error = :err
+				where id = (select tarea_ocr_id from public.comprobantes where id = :id)""")
+			.param("err", error)
+			.param("id", id)
+			.update();
+		jdbc.sql("insert into public.comprobante_items (comprobante_id, descripcion) values (:id, 'Harina')")
+			.param("id", id)
+			.update();
+		return id;
+	}
+
+	@Test
+	void cp043LaListaDicePorQueNoSePudo() {
+		leido("CON_ERROR", "No parece una factura ni un remito");
+		assertThat(ver("")).bodyJson().isLenientlyEqualTo("""
+				{"comprobantes": [{"estado": "CON_ERROR", "motivo": "No parece una factura ni un remito"}]}""");
+	}
+
+	@Test
+	void id21DescartarBorraTodo() {
+		for (String estado : List.of("CON_ERROR", "POR_REVISAR")) {
+			UUID id = leido(estado, null);
+			String ruta = jdbc.sql("select ruta_archivo from public.comprobantes where id = :id")
+				.param("id", id)
+				.query(String.class)
+				.single();
+			assertThat(descartar(id)).hasStatus(204);
+			nadaGuardado();
+			verify(almacen).borrar(List.of(ruta));
+			assertThat(descartar(id)).hasStatus(404);
+		}
+	}
+
+	@Test
+	void id21DescartarNoFallaSiElArchivoNoSePuedeBorrar() {
+		doThrow(new NoDisponible("caído", null)).when(almacen).borrar(anyList());
+		assertThat(descartar(leido("CON_ERROR", null))).hasStatus(204);
+		nadaGuardado();
+		assertThat(descartar(comprobante(resto, null, null, "POR_REVISAR", null, 0))).hasStatus(204);
+	}
+
+	@Test
+	void id21OtrosEstadosNoSeDescartan() {
+		UUID central = proveedor(resto, "Central", true);
+		for (String estado : List.of("EN_PROCESO", "CONFIRMADO", "ANULADO")) {
+			esError(descartar(comprobante(resto, central, "1", estado, "x/a.jpg", 0)), 409,
+					ServicioComprobantes.NO_SE_DESCARTA);
+		}
+		assertThat(cuantos("comprobantes")).isEqualTo(3);
+		verify(almacen, never()).borrar(anyList());
+	}
+
+	@Test
+	void cp121DescartarUnoAjenoEs404() {
+		UUID ajeno = comprobante(negocio(), null, null, "CON_ERROR", "x/a.jpg", 0);
+		assertThat(descartar(ajeno)).hasStatus(404);
+		assertThat(jdbc.sql("select count(*) from public.comprobantes where id = :id")
+			.param("id", ajeno)
+			.query(Integer.class)
+			.single()).isEqualTo(1);
+		verify(almacen, never()).borrar(anyList());
+	}
+
 	@Test
 	void id1ElCocineroNoEntra() {
 		UUID c = comprobante(resto, null, null, "EN_PROCESO", "x/a.jpg", 0);
@@ -313,6 +401,7 @@ class ComprobantesIntegracionTest {
 			.update();
 		assertThat(ver("")).hasStatus(403);
 		assertThat(ver("/" + c + "/archivo")).hasStatus(403);
+		assertThat(descartar(c)).hasStatus(403);
 		assertThat(cargar("FACTURA", null, jpg(100))).hasStatus(403);
 		verify(almacen, never()).guardar(anyString(), any(), any());
 	}

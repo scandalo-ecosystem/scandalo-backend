@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
@@ -24,6 +26,7 @@ import ar.com.scandalo.id.dominio.EstadoComprobante;
 import ar.com.scandalo.id.dominio.TipoArchivo;
 import ar.com.scandalo.id.dominio.TipoComprobante;
 import ar.com.scandalo.id.repositorio.RepositorioComprobantes;
+import ar.com.scandalo.id.repositorio.RepositorioComprobantes.Descartable;
 import ar.com.scandalo.id.repositorio.RepositorioComprobantes.Filtro;
 import ar.com.scandalo.id.repositorio.RepositorioComprobantes.Renglon;
 import ar.com.scandalo.pp.dominio.Proveedor;
@@ -41,9 +44,14 @@ public class ServicioComprobantes {
 
 	public static final String NO_SE_ABRIO = "No pudimos abrir el archivo. Volvé a intentar.";
 
+	public static final String NO_SE_DESCARTA = "Solo podés descartar un comprobante por revisar o con error.";
+
 	public static final int ARCHIVOS_MAXIMOS = 10;
 
 	public static final int POR_PAGINA = 8;
+
+	private static final Set<EstadoComprobante> DESCARTABLES = EnumSet.of(EstadoComprobante.POR_REVISAR,
+			EstadoComprobante.CON_ERROR);
 
 	private static final Logger log = LoggerFactory.getLogger(ServicioComprobantes.class);
 
@@ -56,13 +64,16 @@ public class ServicioComprobantes {
 
 	private final AlmacenArchivos almacen;
 
+	private final LectorOcr lector;
+
 	private final TransactionTemplate transaccion;
 
 	public ServicioComprobantes(RepositorioComprobantes comprobantes, RepositorioProveedores proveedores,
-			AlmacenArchivos almacen, PlatformTransactionManager transacciones) {
+			AlmacenArchivos almacen, LectorOcr lector, PlatformTransactionManager transacciones) {
 		this.comprobantes = comprobantes;
 		this.proveedores = proveedores;
 		this.almacen = almacen;
+		this.lector = lector;
 		this.transaccion = new TransactionTemplate(transacciones);
 	}
 
@@ -95,10 +106,12 @@ public class ServicioComprobantes {
 				subidas.add(rutas.get(i));
 				almacen.guardar(rutas.get(i), archivos.get(i), tipos.get(i));
 			}
-			return transaccion.execute(estado -> IntStream.range(0, rutas.size())
+			List<UUID> ids = transaccion.execute(estado -> IntStream.range(0, rutas.size())
 				.mapToObj(i -> comprobantes.insertarPendiente(negocio.negocioId(), negocio.usuarioId(), elegido,
 						proveedorId, rutas.get(i)))
 				.toList());
+			lector.despertar();
+			return ids;
 		}
 		catch (RuntimeException e) {
 			deshacer(subidas);
@@ -130,6 +143,26 @@ public class ServicioComprobantes {
 		catch (AlmacenArchivos.NoDisponible e) {
 			log.error("No se pudo abrir el archivo del comprobante {}", id, e);
 			throw new ErrorDeNegocio(503, NO_SE_ABRIO);
+		}
+	}
+
+	/**
+	 * Borra un comprobante que todavía no afectó costos ni stock (ID-2.1). El archivo va último: si falla,
+	 * queda sin dueño en el almacenamiento, pero el usuario ya no lo ve.
+	 */
+	public void descartar(NegocioActivo negocio, UUID id) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		String archivo = transaccion.execute(estado -> {
+			Descartable c = comprobantes.bloquear(negocio.negocioId(), id)
+				.orElseThrow(ServicioComprobantes::noExiste);
+			if (!DESCARTABLES.contains(c.estado())) {
+				throw new ErrorDeNegocio(409, NO_SE_DESCARTA);
+			}
+			comprobantes.borrar(negocio.negocioId(), id, c.tarea());
+			return c.archivo();
+		});
+		if (archivo != null) {
+			deshacer(List.of(archivo));
 		}
 	}
 
