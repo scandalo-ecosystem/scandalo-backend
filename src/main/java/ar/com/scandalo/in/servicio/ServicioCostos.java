@@ -3,6 +3,7 @@ package ar.com.scandalo.in.servicio;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
+import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 
 /** Costo unitario vigente: todo cambio pasa por acá y queda en el historial (IN-2, RNF-12). */
@@ -44,23 +46,55 @@ public class ServicioCostos {
 			.map(c -> new CambioDePrecio(c.id(), validar(c.precio())))
 			.sorted(Comparator.comparing(CambioDePrecio::id))
 			.toList()
-			.forEach(c -> actualizar(negocio.negocioId(), c.id(), c.precio(), OrigenPrecio.AJUSTE_MANUAL,
-					negocio.usuarioId()));
+			.forEach(c -> actualizar(negocio.negocioId(), c.id(), c.precio(), negocio.usuarioId()));
 	}
 
 	/**
-	 * Cambia el costo vigente y lo agrega al historial. Con el mismo precio no hace nada. El precio ya
+	 * Ajuste manual: cambia el costo vigente y lo agrega al historial. Con el mismo precio no hace nada. El precio ya
 	 * viene validado.
 	 * @throws ErrorDeNegocio 404 el insumo no existe en este negocio
 	 */
 	@Transactional
-	public void actualizar(UUID negocioId, UUID ingredienteId, BigDecimal precio, OrigenPrecio origen,
-			UUID usuarioId) {
+	public void actualizar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
 		Ingrediente actual = ingredientes.bloquear(negocioId, ingredienteId)
 			.orElseThrow(ServicioIngredientes::noExiste);
 		if (actual.precio() == null || actual.precio().compareTo(precio) != 0) {
-			ingredientes.registrarPrecio(negocioId, ingredienteId, precio, origen, usuarioId);
+			ingredientes.registrarPrecio(negocioId, ingredienteId, precio, OrigenPrecio.AJUSTE_MANUAL, usuarioId, null);
 		}
+	}
+
+	/**
+	 * Precio de una factura que se está confirmando (IN-2). Queda en el historial aunque no cambie, porque
+	 * ahí se ve cada compra (IN-3). El insumo ya está bloqueado.
+	 */
+	public void registrarCompra(NegocioActivo negocio, UUID ingredienteId, BigDecimal precio,
+			UUID comprobanteId) {
+		ingredientes.registrarPrecio(negocio.negocioId(), ingredienteId, validar(precio), OrigenPrecio.FACTURA,
+				negocio.usuarioId(), comprobanteId);
+	}
+
+	/** Precios que dejó un comprobante y a cuál volvería cada insumo si se anula (ID-5). */
+	public List<PrecioDeCompra> preciosDe(UUID negocioId, UUID comprobanteId) {
+		return ingredientes.preciosDe(negocioId, comprobanteId);
+	}
+
+	/**
+	 * Anula los precios de un comprobante, que ya está bloqueado: cada insumo cuyo costo vigente salió de él vuelve
+	 * al anterior (ID-5).
+	 */
+	@Transactional
+	public void anularCompra(UUID negocioId, UUID comprobanteId) {
+		// Primero se bloquean, siempre en el mismo orden; recién después se mira a qué precio vuelven.
+		ingredientes.preciosDe(negocioId, comprobanteId)
+			.stream()
+			.map(PrecioDeCompra::ingredienteId)
+			.sorted()
+			.forEach(i -> ingredientes.bloquear(negocioId, i));
+		List<PrecioDeCompra> precios = ingredientes.preciosDe(negocioId, comprobanteId);
+		ingredientes.anularPrecios(negocioId, comprobanteId);
+		precios.stream()
+			.filter(p -> !Objects.equals(p.vigente(), p.alAnular()))
+			.forEach(p -> ingredientes.volverA(negocioId, p.ingredienteId(), p.alAnular()));
 	}
 
 	/** Precio con 2 decimales y mayor que cero. */

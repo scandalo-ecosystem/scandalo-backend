@@ -20,6 +20,7 @@ import ar.com.scandalo.pp.dominio.Proveedor;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Compras;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Comprobante;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.InsumoProvisto;
+import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Opcion;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Renglon;
 import ar.com.scandalo.pp.servicio.ServicioProveedores;
 import ar.com.scandalo.pp.servicio.ServicioProveedores.DatosProveedor;
@@ -65,6 +66,11 @@ public class ProveedoresController {
 	@GetMapping("/proveedores/compras")
 	public List<Compras> compras(NegocioActivo negocio) {
 		return proveedores.compras(negocio);
+	}
+
+	@GetMapping("/proveedores/activos")
+	public List<Opcion> activos(NegocioActivo negocio) {
+		return proveedores.activos(negocio);
 	}
 
 	@GetMapping("/proveedores/{id}")

@@ -20,7 +20,6 @@ import ar.com.scandalo.comun.error.ManejadorDeErrores;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Ingrediente;
-import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes.DatosGuardados;
@@ -191,7 +190,7 @@ public class ServicioIngredientes {
 	}
 
 	private void ajustar(NegocioActivo negocio, UUID id, BigDecimal precio) {
-		costos.actualizar(negocio.negocioId(), id, precio, OrigenPrecio.AJUSTE_MANUAL, negocio.usuarioId());
+		costos.actualizar(negocio.negocioId(), id, precio, negocio.usuarioId());
 	}
 
 	private void exigirNombreLibre(NegocioActivo negocio, String nombre, UUID excepto) {

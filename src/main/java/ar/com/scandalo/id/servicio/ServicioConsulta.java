@@ -1,0 +1,101 @@
+package ar.com.scandalo.id.servicio;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import ar.com.scandalo.comun.dominio.Rol;
+import ar.com.scandalo.comun.error.ErrorDeNegocio;
+import ar.com.scandalo.comun.negocio.NegocioActivo;
+import ar.com.scandalo.id.dominio.EstadoComprobante;
+import ar.com.scandalo.id.dominio.GastoDelMes;
+import ar.com.scandalo.id.repositorio.RepositorioComprobantes;
+import ar.com.scandalo.id.repositorio.RepositorioConsulta;
+import ar.com.scandalo.id.repositorio.RepositorioConsulta.Ficha;
+import ar.com.scandalo.id.repositorio.RepositorioConsulta.ItemComprado;
+import ar.com.scandalo.id.repositorio.RepositorioConsulta.ProveedorConComprobantes;
+import ar.com.scandalo.in.dominio.PrecioDeCompra;
+import ar.com.scandalo.in.servicio.ServicioCostos;
+
+/** Consulta y anulación de comprobantes confirmados (CU-12, ID-5, RNF-12). */
+@Service
+public class ServicioConsulta {
+
+	public static final String SIN_CONFIRMAR = "Este comprobante todavía no está confirmado.";
+
+	public static final String NO_SE_ANULA = "Solo podés anular un comprobante confirmado.";
+
+	private static final ZoneId ZONA = ZoneId.of("America/Argentina/Buenos_Aires");
+
+	public record Detalle(Ficha ficha, List<ItemComprado> items, List<PrecioDeCompra> precios) {
+	}
+
+	private final RepositorioConsulta consulta;
+
+	private final RepositorioComprobantes comprobantes;
+
+	private final ServicioCostos costos;
+
+	private final Clock reloj;
+
+	public ServicioConsulta(RepositorioConsulta consulta, RepositorioComprobantes comprobantes, ServicioCostos costos,
+			Clock reloj) {
+		this.consulta = consulta;
+		this.comprobantes = comprobantes;
+		this.costos = costos;
+		this.reloj = reloj;
+	}
+
+	/** @throws ErrorDeNegocio 409 si nunca se confirmó: esos se abren en la revisión */
+	@Transactional(readOnly = true)
+	public Detalle ver(NegocioActivo negocio, UUID id) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		UUID n = negocio.negocioId();
+		Ficha ficha = consulta.buscar(n, id).orElseThrow(ServicioConsulta::noExiste);
+		if (ficha.estado() != EstadoComprobante.CONFIRMADO && ficha.estado() != EstadoComprobante.ANULADO) {
+			throw new ErrorDeNegocio(409, SIN_CONFIRMAR);
+		}
+		return new Detalle(ficha, consulta.items(n, id), costos.preciosDe(n, id));
+	}
+
+	/**
+	 * Deshace la confirmación, todo o nada: el comprobante queda «Anulado» y cada insumo vuelve a su costo
+	 * anterior, salvo que ya tenga uno más nuevo (CP-06.1).
+	 * @throws ErrorDeNegocio 409 si no está confirmado
+	 */
+	@Transactional
+	public void anular(NegocioActivo negocio, UUID id) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		UUID n = negocio.negocioId();
+		if (comprobantes.bloquear(n, id).orElseThrow(ServicioConsulta::noExiste)
+			.estado() != EstadoComprobante.CONFIRMADO) {
+			throw new ErrorDeNegocio(409, NO_SE_ANULA);
+		}
+		consulta.anular(n, id, negocio.usuarioId());
+		costos.anularCompra(n, id);
+	}
+
+	/** Gasto del mes en curso, según el calendario de Argentina. */
+	@Transactional(readOnly = true)
+	public GastoDelMes gasto(NegocioActivo negocio) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		LocalDate mes = LocalDate.now(reloj.withZone(ZONA)).withDayOfMonth(1);
+		return GastoDelMes.de(consulta.gastos(negocio.negocioId(), mes, mes.plusMonths(1)));
+	}
+
+	@Transactional(readOnly = true)
+	public List<ProveedorConComprobantes> proveedores(NegocioActivo negocio) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		return consulta.proveedores(negocio.negocioId());
+	}
+
+	private static ErrorDeNegocio noExiste() {
+		return new ErrorDeNegocio(404, "No existe.");
+	}
+
+}

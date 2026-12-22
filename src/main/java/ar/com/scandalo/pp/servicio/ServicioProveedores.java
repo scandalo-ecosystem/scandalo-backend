@@ -29,6 +29,7 @@ import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Comprobante;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.DatosGuardados;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Filtro;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.InsumoProvisto;
+import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Opcion;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Renglon;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores.Totales;
 
@@ -104,6 +105,12 @@ public class ServicioProveedores {
 		UUID n = negocio.negocioId();
 		return new Pagina(proveedores.listar(n, filtro, POR_PAGINA, (pagina - 1L) * POR_PAGINA),
 				proveedores.contar(n, filtro), proveedores.totales(n));
+	}
+
+	@Transactional(readOnly = true)
+	public List<Opcion> activos(NegocioActivo negocio) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		return proveedores.activos(negocio.negocioId());
 	}
 
 	@Transactional(readOnly = true)

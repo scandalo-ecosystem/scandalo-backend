@@ -299,6 +299,15 @@ class ProveedoresIntegracionTest {
 	}
 
 	@Test
+	void id1ActivosParaElegirAlCargarUnComprobante() {
+		UUID viejo = proveedor("Viejo", CUIT_A);
+		pedir(HttpMethod.PUT, "/" + viejo + "/estado", "{\"activo\": false}");
+		UUID sur = proveedor("Sur", CUIT_B);
+		assertThat(ver("/activos")).hasStatusOk().bodyJson()
+			.isStrictlyEqualTo("[{\"id\": \"%s\", \"razonSocial\": \"Sur\", \"cuit\": \"%s\"}]".formatted(sur, CUIT_B));
+	}
+
+	@Test
 	void pp1ElCocineroNoEntra() {
 		UUID sur = proveedor("Sur", CUIT_A);
 		jdbc.sql("update public.usuario_negocios set rol = 'COCINERO' where negocio_id = :n")
@@ -306,6 +315,7 @@ class ProveedoresIntegracionTest {
 			.update();
 		assertThat(ver("")).hasStatus(403);
 		assertThat(ver("/compras")).hasStatus(403);
+		assertThat(ver("/activos")).hasStatus(403);
 		probarTodas(sur, 403);
 		assertThat(pedir(HttpMethod.POST, "", datos("Otro", CUIT_B))).hasStatus(403);
 	}

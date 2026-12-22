@@ -7,12 +7,16 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /** Convierte los errores en respuestas con el formato {mensaje, detalles}. */
 @RestControllerAdvice
 public class ManejadorDeErrores {
 
 	public static final String DATOS_INVALIDOS = "Revisá los datos ingresados.";
+
+	/** Mismo texto que ID-1.1, para lo que Tomcat corta antes de llegar al servicio. */
+	public static final String ARCHIVO_MUY_GRANDE = "El archivo debe ser JPG, PNG o PDF de hasta 10 MB.";
 
 	public record RespuestaError(String mensaje, List<String> detalles) {
 	}
@@ -31,6 +35,11 @@ public class ManejadorDeErrores {
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	ResponseEntity<RespuestaError> ilegible(HttpMessageNotReadableException e) {
 		return ResponseEntity.badRequest().body(new RespuestaError(DATOS_INVALIDOS, List.of()));
+	}
+
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	ResponseEntity<RespuestaError> muyGrande(MaxUploadSizeExceededException e) {
+		return ResponseEntity.badRequest().body(new RespuestaError(ARCHIVO_MUY_GRANDE, List.of()));
 	}
 
 }

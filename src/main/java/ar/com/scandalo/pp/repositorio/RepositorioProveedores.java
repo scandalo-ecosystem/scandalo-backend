@@ -38,6 +38,9 @@ public class RepositorioProveedores {
 	public record InsumoProvisto(UUID id, String nombre) {
 	}
 
+	public record Opcion(UUID id, String razonSocial, String cuit) {
+	}
+
 	public record Comprobante(String tipo, String numero, LocalDate fecha, BigDecimal total) {
 	}
 
@@ -93,6 +96,16 @@ public class RepositorioProveedores {
 			.single();
 	}
 
+	/** Los activos, para elegir uno en un desplegable. */
+	public List<Opcion> activos(UUID negocioId) {
+		return jdbc.sql("select id, razon_social, cuit from public.proveedores where negocio_id = :negocio and activo order by "
+				+ sinAcentos("razon_social") + ", id")
+			.param("negocio", negocioId)
+			.query((rs, i) -> new Opcion(rs.getObject("id", UUID.class), rs.getString("razon_social"),
+					rs.getString("cuit")))
+			.list();
+	}
+
 	public Optional<Proveedor> buscar(UUID negocioId, UUID id) {
 		return uno(negocioId, id, "");
 	}
@@ -100,6 +113,16 @@ public class RepositorioProveedores {
 	/** Trae el proveedor y bloquea su fila hasta el final de la transacción. */
 	public Optional<Proveedor> bloquear(UUID negocioId, UUID id) {
 		return uno(negocioId, id, " for update");
+	}
+
+	/** El que tiene ese CUIT, esté activo o no. */
+	public Optional<Proveedor> porCuit(UUID negocioId, String cuit) {
+		return jdbc
+			.sql("select " + COLUMNAS + " from public.proveedores p where p.negocio_id = :negocio and p.cuit = :cuit")
+			.param("negocio", negocioId)
+			.param("cuit", cuit)
+			.query(RepositorioProveedores::fila)
+			.optional();
 	}
 
 	/** Razón social de otro proveedor del negocio con ese CUIT. */
@@ -179,6 +202,11 @@ public class RepositorioProveedores {
 			.param("negocio", negocioId)
 			.param("id", id)
 			.update();
+		agregarInsumos(negocioId, id, insumos);
+	}
+
+	/** Suma insumos a los que vende el proveedor, sin tocar los demás (PP-2). */
+	public void agregarInsumos(UUID negocioId, UUID id, Collection<UUID> insumos) {
 		if (insumos.isEmpty()) {
 			return;
 		}
