@@ -38,6 +38,9 @@ public class RepositorioProveedores {
 	public record InsumoProvisto(UUID id, String nombre) {
 	}
 
+	public record Opcion(UUID id, String razonSocial) {
+	}
+
 	public record Comprobante(String tipo, String numero, LocalDate fecha, BigDecimal total) {
 	}
 
@@ -91,6 +94,15 @@ public class RepositorioProveedores {
 			.param("negocio", negocioId)
 			.query((rs, i) -> new Totales(rs.getInt("total"), rs.getInt("activos")))
 			.single();
+	}
+
+	/** Los activos, para elegir uno en un desplegable. */
+	public List<Opcion> activos(UUID negocioId) {
+		return jdbc.sql("select id, razon_social from public.proveedores where negocio_id = :negocio and activo order by "
+				+ sinAcentos("razon_social") + ", id")
+			.param("negocio", negocioId)
+			.query((rs, i) -> new Opcion(rs.getObject("id", UUID.class), rs.getString("razon_social")))
+			.list();
 	}
 
 	public Optional<Proveedor> buscar(UUID negocioId, UUID id) {
