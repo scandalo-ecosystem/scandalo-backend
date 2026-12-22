@@ -1,0 +1,221 @@
+package ar.com.scandalo.in.servicio;
+
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import ar.com.scandalo.comun.dominio.Decimales;
+import ar.com.scandalo.comun.dominio.Plan;
+import ar.com.scandalo.comun.dominio.Rol;
+import ar.com.scandalo.comun.error.ErrorDeNegocio;
+import ar.com.scandalo.comun.error.ManejadorDeErrores;
+import ar.com.scandalo.comun.negocio.NegocioActivo;
+import ar.com.scandalo.in.dominio.Categoria;
+import ar.com.scandalo.in.dominio.Ingrediente;
+import ar.com.scandalo.in.dominio.OrigenPrecio;
+import ar.com.scandalo.in.dominio.Unidad;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes.DatosGuardados;
+
+/** Alta, edición, eliminación y consulta de ingredientes (CU-17, IN-1). */
+@Service
+public class ServicioIngredientes {
+
+	public static final String FALTA_NOMBRE = "Escribí el nombre del insumo.";
+
+	public static final String NOMBRE_LARGO = "El nombre puede tener hasta 120 caracteres.";
+
+	public static final String FALTA_UNIDAD = "Elegí la unidad.";
+
+	public static final String NOMBRE_REPETIDO = "Ya tenés un insumo con ese nombre.";
+
+	public static final String UNIDAD_FIJA = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta.";
+
+	public static final String STOCK_INVALIDO = "El stock deseado no puede ser menor que el mínimo.";
+
+	public static final String CON_COMPRAS = "No se puede eliminar porque tiene compras registradas.";
+
+	public static final int TAMANO_MAXIMO = 200;
+
+	/** Datos del formulario tal como llegan de la web. */
+	public record DatosIngrediente(String nombre, String categoria, String unidad, BigDecimal precio,
+			BigDecimal stockMinimo, BigDecimal stockDeseado) {
+	}
+
+	public record Pagina(List<Ingrediente> insumos, int total) {
+	}
+
+	private final RepositorioIngredientes ingredientes;
+
+	private final ServicioCostos costos;
+
+	public ServicioIngredientes(RepositorioIngredientes ingredientes, ServicioCostos costos) {
+		this.ingredientes = ingredientes;
+		this.costos = costos;
+	}
+
+	/** Lista para cualquier rol; el controlador le saca los costos al Cocinero (CP-11). */
+	@Transactional(readOnly = true)
+	public Pagina listar(NegocioActivo negocio, String buscar, String categoria, int pagina, int tamano) {
+		if (pagina < 1 || tamano < 1 || tamano > TAMANO_MAXIMO) {
+			throw invalido("pagina");
+		}
+		Categoria filtro = vacio(categoria) ? null : valor(Categoria.class, categoria, "categoria");
+		String texto = limpiar(buscar);
+		return new Pagina(
+				ingredientes.listar(negocio.negocioId(), texto, filtro, tamano, (pagina - 1L) * tamano),
+				ingredientes.contar(negocio.negocioId(), texto, filtro));
+	}
+
+	/** Alta; el precio, si viene, es el primer renglón del historial. */
+	@Transactional
+	public UUID crear(NegocioActivo negocio, DatosIngrediente d) {
+		exigirPermisos(negocio, d);
+		DatosGuardados datos = validar(d);
+		BigDecimal precio = d.precio() == null ? null : ServicioCostos.validar(d.precio());
+		exigirNombreLibre(negocio, datos.nombre(), null);
+		UUID id = guardar(() -> ingredientes.insertar(negocio.negocioId(), datos));
+		if (precio != null) {
+			ajustar(negocio, id, precio);
+		}
+		return id;
+	}
+
+	@Transactional
+	public void modificar(NegocioActivo negocio, UUID id, DatosIngrediente d) {
+		exigirPermisos(negocio, d);
+		DatosGuardados datos = validar(d);
+		Ingrediente actual = ingredientes.bloquear(negocio.negocioId(), id)
+			.orElseThrow(ServicioIngredientes::noExiste);
+		// Un insumo con precio no vuelve a quedar sin precio.
+		BigDecimal precio = d.precio() == null && actual.precio() == null ? null
+				: ServicioCostos.validar(d.precio());
+		if (actual.unidad() != datos.unidad() && actual.unidadFija()) {
+			throw new ErrorDeNegocio(409, UNIDAD_FIJA, List.of("unidad"));
+		}
+		exigirNombreLibre(negocio, datos.nombre(), id);
+		DatosGuardados finales = negocio.plan() == Plan.AVANZADO ? datos
+				: new DatosGuardados(datos.nombre(), datos.categoria(), datos.unidad(), actual.stockMinimo(),
+						actual.stockDeseado());
+		guardar(() -> {
+			ingredientes.modificar(negocio.negocioId(), id, finales);
+			return id;
+		});
+		if (precio != null) {
+			ajustar(negocio, id, precio);
+		}
+	}
+
+	/**
+	 * Elimina un insumo sin recetas ni compras, junto con sus ajustes manuales.
+	 * @throws ErrorDeNegocio 409 está en algún plato o tiene compras
+	 */
+	@Transactional
+	public void eliminar(NegocioActivo negocio, UUID id) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		ingredientes.bloquear(negocio.negocioId(), id).orElseThrow(ServicioIngredientes::noExiste);
+		List<String> platos = ingredientes.platosQueLoUsan(negocio.negocioId(), id);
+		if (!platos.isEmpty()) {
+			throw new ErrorDeNegocio(409,
+					"No se puede eliminar porque está en estos platos: " + String.join(", ", platos) + ".", platos);
+		}
+		if (ingredientes.tieneCompras(negocio.negocioId(), id)) {
+			throw new ErrorDeNegocio(409, CON_COMPRAS);
+		}
+		ingredientes.eliminar(negocio.negocioId(), id);
+	}
+
+	static ErrorDeNegocio noExiste() {
+		return new ErrorDeNegocio(404, "No existe.");
+	}
+
+	static ErrorDeNegocio invalido(String campo) {
+		return new ErrorDeNegocio(400, ManejadorDeErrores.DATOS_INVALIDOS, List.of(campo));
+	}
+
+	/** El stock mínimo y el deseado son del plan avanzado (tabla 6.2). */
+	private static void exigirPermisos(NegocioActivo negocio, DatosIngrediente d) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		if (d.stockMinimo() != null || d.stockDeseado() != null) {
+			negocio.exigirPlanAvanzado();
+		}
+	}
+
+	private void ajustar(NegocioActivo negocio, UUID id, BigDecimal precio) {
+		costos.actualizar(negocio.negocioId(), id, precio, OrigenPrecio.AJUSTE_MANUAL, negocio.usuarioId());
+	}
+
+	private void exigirNombreLibre(NegocioActivo negocio, String nombre, UUID excepto) {
+		if (ingredientes.existeNombre(negocio.negocioId(), nombre, excepto)) {
+			throw repetido();
+		}
+	}
+
+	/** Dos altas a la vez pasan la búsqueda previa; la restricción única frena la segunda. */
+	private static UUID guardar(Supplier<UUID> guardado) {
+		try {
+			return guardado.get();
+		}
+		catch (DuplicateKeyException e) {
+			throw repetido();
+		}
+	}
+
+	private static ErrorDeNegocio repetido() {
+		return new ErrorDeNegocio(409, NOMBRE_REPETIDO, List.of("nombre"));
+	}
+
+	private static DatosGuardados validar(DatosIngrediente d) {
+		String nombre = limpiar(d.nombre());
+		if (nombre.isEmpty()) {
+			throw new ErrorDeNegocio(400, FALTA_NOMBRE, List.of("nombre"));
+		}
+		if (nombre.length() > 120) {
+			throw new ErrorDeNegocio(400, NOMBRE_LARGO, List.of("nombre"));
+		}
+		if (vacio(d.unidad())) {
+			throw new ErrorDeNegocio(400, FALTA_UNIDAD, List.of("unidad"));
+		}
+		Unidad unidad = valor(Unidad.class, d.unidad(), "unidad");
+		Categoria categoria = vacio(d.categoria()) ? Categoria.OTROS
+				: valor(Categoria.class, d.categoria(), "categoria");
+		BigDecimal minimo = stock(d.stockMinimo(), "stockMinimo");
+		BigDecimal deseado = stock(d.stockDeseado(), "stockDeseado");
+		if (minimo != null && deseado != null && deseado.compareTo(minimo) < 0) {
+			throw new ErrorDeNegocio(400, STOCK_INVALIDO, List.of("stockDeseado"));
+		}
+		return new DatosGuardados(nombre, categoria, unidad, minimo, deseado);
+	}
+
+	private static BigDecimal stock(BigDecimal valor, String campo) {
+		if (valor == null) {
+			return null;
+		}
+		if (valor.signum() < 0) {
+			throw invalido(campo);
+		}
+		return Decimales.cantidad(valor).orElseThrow(() -> invalido(campo));
+	}
+
+	private static boolean vacio(String texto) {
+		return texto == null || texto.isBlank();
+	}
+
+	private static String limpiar(String texto) {
+		return texto == null ? "" : texto.strip().replaceAll("\\s+", " ");
+	}
+
+	private static <E extends Enum<E>> E valor(Class<E> tipo, String texto, String campo) {
+		return Arrays.stream(tipo.getEnumConstants())
+			.filter(e -> e.name().equals(texto))
+			.findFirst()
+			.orElseThrow(() -> invalido(campo));
+	}
+
+}
