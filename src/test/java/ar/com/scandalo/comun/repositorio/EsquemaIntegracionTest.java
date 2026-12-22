@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import ar.com.scandalo.TestcontainersConfiguration;
 
 /**
- * Esquema de las 20 tablas (07b-esquema-de-datos.md, Diseño 4.6 y 4.7), aplicado por Flyway
+ * Esquema de las 20 tablas (07b-esquema-de-datos.md, Diseño 4.6 y 4.7) y las 2 de la versión de prueba, aplicado por Flyway
  * sobre PostgreSQL 17 en contenedor. Cambio esquema-inicial de la iteración 0.
  */
 @SpringBootTest
@@ -28,7 +28,9 @@ class EsquemaIntegracionTest {
 	private static final List<String> TABLAS = List.of("negocios", "usuarios", "usuario_negocios", "invitaciones",
 			"intentos_ingreso", "alertas", "tareas_ocr", "proveedores", "proveedores_ingredientes", "comprobantes",
 			"comprobante_items", "historial_precios", "ingredientes", "platos", "plato_items",
-			"historial_costos_plato", "ventas", "movimientos_stock", "pedidos_proveedor", "pedido_items");
+			"historial_costos_plato", "ventas", "movimientos_stock", "pedidos_proveedor", "pedido_items",
+			// Técnicas de la versión de prueba (acceso-desarrolladores), fuera de Diseño.
+			"desarrolladores_aut", "log_desarrolladores");
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -36,7 +38,7 @@ class EsquemaIntegracionTest {
 	// ---------- Estructura ----------
 
 	@Test
-	void existenLas20TablasEnPublic() {
+	void existenLasTablasEnPublic() {
 		List<String> tablas = jdbc.queryForList(
 				"select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'",
 				String.class);
@@ -56,7 +58,7 @@ class EsquemaIntegracionTest {
 		List<Map<String, Object>> filas = jdbc.queryForList(
 				"select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace "
 						+ "where n.nspname = 'public' and c.relkind = 'r'");
-		assertThat(filas).hasSize(20).allSatisfy(f -> assertThat(f.get("relrowsecurity")).isEqualTo(true));
+		assertThat(filas).hasSize(TABLAS.size()).allSatisfy(f -> assertThat(f.get("relrowsecurity")).isEqualTo(true));
 		Integer politicas = jdbc.queryForObject("select count(*) from pg_policies where schemaname = 'public'",
 				Integer.class);
 		assertThat(politicas).isZero();

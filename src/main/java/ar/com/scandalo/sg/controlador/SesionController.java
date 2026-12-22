@@ -26,13 +26,13 @@ import jakarta.validation.constraints.Size;
 public class SesionController {
 
 	public record SolicitudIngreso(@NotBlank @Email @Size(max = 254) String email,
-			@NotBlank @Size(max = 72) String contrasena) {
+			@NotBlank @Size(max = 72) String contrasena) implements ConCorreo {
 	}
 
 	public record SolicitudRenovacion(@NotBlank String tokenRenovacion) {
 	}
 
-	public record SolicitudReenvio(@NotBlank @Email @Size(max = 254) String email) {
+	public record SolicitudReenvio(@NotBlank @Email @Size(max = 254) String email) implements ConCorreo {
 	}
 
 	public record RespuestaSesion(String tokenAcceso, String tokenRenovacion, Instant vence) {

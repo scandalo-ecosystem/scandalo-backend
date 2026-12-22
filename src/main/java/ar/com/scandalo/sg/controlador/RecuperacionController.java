@@ -16,7 +16,7 @@ import jakarta.validation.constraints.Size;
 @RestController
 public class RecuperacionController {
 
-	public record SolicitudRecuperacion(@NotBlank @Email @Size(max = 254) String email) {
+	public record SolicitudRecuperacion(@NotBlank @Email @Size(max = 254) String email) implements ConCorreo {
 	}
 
 	public record SolicitudNuevaContrasena(@NotBlank String tokenAcceso, @NotBlank @Size(max = 72) String contrasena) {
