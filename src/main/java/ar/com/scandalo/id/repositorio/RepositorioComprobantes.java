@@ -3,6 +3,7 @@ package ar.com.scandalo.id.repositorio;
 import static ar.com.scandalo.comun.repositorio.TextoSql.sinAcentos;
 
 import java.math.BigDecimal;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -20,8 +21,8 @@ import ar.com.scandalo.id.dominio.TipoComprobante;
 @Repository
 public class RepositorioComprobantes {
 
-	/** Filtros ya validados; {@code estado} null trae todos y {@code texto} vacío no busca. */
-	public record Filtro(String texto, EstadoComprobante estado) {
+	/** Filtros ya validados; null no filtra y {@code texto} vacío no busca. Las fechas son del comprobante. */
+	public record Filtro(String texto, EstadoComprobante estado, LocalDate desde, LocalDate hasta, UUID proveedorId) {
 	}
 
 	/**
@@ -43,6 +44,9 @@ public class RepositorioComprobantes {
 			left join public.tareas_ocr t on t.id = c.tarea_ocr_id
 			where c.negocio_id = :negocio
 			and (cast(:estado as text) is null or c.estado = :estado)
+			and (cast(:desdeFecha as date) is null or c.fecha_emision >= :desdeFecha)
+			and (cast(:hastaFecha as date) is null or c.fecha_emision <= :hastaFecha)
+			and (cast(:proveedor as uuid) is null or c.proveedor_id = :proveedor)
 			and (:texto = '' or strpos(%1$s, %3$s) > 0 or strpos(%2$s, %3$s) > 0)"""
 		.formatted(sinAcentos("coalesce(c.numero_comprobante, '')"), sinAcentos("coalesce(p.razon_social, '')"),
 				sinAcentos(":texto"));
@@ -133,7 +137,10 @@ public class RepositorioComprobantes {
 		return jdbc.sql(sql)
 			.param("negocio", negocioId)
 			.param("texto", f.texto())
-			.param("estado", f.estado() == null ? null : f.estado().name());
+			.param("estado", f.estado() == null ? null : f.estado().name())
+			.param("desdeFecha", f.desde(), Types.DATE)
+			.param("hastaFecha", f.hasta(), Types.DATE)
+			.param("proveedor", f.proveedorId(), Types.OTHER);
 	}
 
 }

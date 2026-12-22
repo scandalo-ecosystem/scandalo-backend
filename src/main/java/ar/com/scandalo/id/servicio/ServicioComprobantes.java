@@ -2,6 +2,7 @@ package ar.com.scandalo.id.servicio;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -45,6 +46,8 @@ public class ServicioComprobantes {
 	public static final String NO_SE_ABRIO = "No pudimos abrir el archivo. Volvé a intentar.";
 
 	public static final String NO_SE_DESCARTA = "Solo podés descartar un comprobante por revisar o con error.";
+
+	public static final String FECHAS_AL_REVES = "La fecha «desde» no puede ser posterior a «hasta».";
 
 	public static final int ARCHIVOS_MAXIMOS = 10;
 
@@ -120,14 +123,19 @@ public class ServicioComprobantes {
 		}
 	}
 
+	/** {@code desde} y {@code hasta} incluyen esos días; null no filtra. */
 	@Transactional(readOnly = true)
-	public Pagina listar(NegocioActivo negocio, String buscar, String estado, int pagina) {
+	public Pagina listar(NegocioActivo negocio, String buscar, String estado, LocalDate desde, LocalDate hasta,
+			UUID proveedorId, int pagina) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		if (pagina < 1) {
 			throw invalido("pagina");
 		}
+		if (desde != null && hasta != null && desde.isAfter(hasta)) {
+			throw new ErrorDeNegocio(400, FECHAS_AL_REVES, List.of("desde"));
+		}
 		Filtro filtro = new Filtro(buscar.strip().replaceAll("\\s+", " "),
-				estado.isEmpty() ? null : valor(EstadoComprobante.class, estado, "estado"));
+				estado.isEmpty() ? null : valor(EstadoComprobante.class, estado, "estado"), desde, hasta, proveedorId);
 		UUID n = negocio.negocioId();
 		return new Pagina(comprobantes.listar(n, filtro, POR_PAGINA, (pagina - 1L) * POR_PAGINA),
 				comprobantes.contar(n, filtro));

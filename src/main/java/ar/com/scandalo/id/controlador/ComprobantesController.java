@@ -6,6 +6,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -71,8 +73,11 @@ public class ComprobantesController {
 
 	@GetMapping("/comprobantes")
 	public PaginaComprobantes listar(NegocioActivo negocio, @RequestParam(defaultValue = "") String buscar,
-			@RequestParam(defaultValue = "") String estado, @RequestParam(defaultValue = "1") int pagina) {
-		Pagina p = comprobantes.listar(negocio, buscar, estado, pagina);
+			@RequestParam(defaultValue = "") String estado,
+			@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate desde,
+			@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate hasta,
+			@RequestParam(required = false) UUID proveedorId, @RequestParam(defaultValue = "1") int pagina) {
+		Pagina p = comprobantes.listar(negocio, buscar, estado, desde, hasta, proveedorId, pagina);
 		return new PaginaComprobantes(p.comprobantes().stream().map(ComprobantesController::para).toList(),
 				p.encontrados());
 	}

@@ -3,6 +3,7 @@ package ar.com.scandalo.in.servicio;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
+import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 
 /** Costo unitario vigente: todo cambio pasa por acá y queda en el historial (IN-2, RNF-12). */
@@ -69,6 +71,30 @@ public class ServicioCostos {
 			UUID comprobanteId) {
 		ingredientes.registrarPrecio(negocio.negocioId(), ingredienteId, validar(precio), OrigenPrecio.FACTURA,
 				negocio.usuarioId(), comprobanteId);
+	}
+
+	/** Precios que dejó un comprobante y a cuál volvería cada insumo si se anula (ID-5). */
+	public List<PrecioDeCompra> preciosDe(UUID negocioId, UUID comprobanteId) {
+		return ingredientes.preciosDe(negocioId, comprobanteId);
+	}
+
+	/**
+	 * Anula los precios de un comprobante, que ya está bloqueado: cada insumo cuyo costo vigente salió de él vuelve
+	 * al anterior (ID-5).
+	 */
+	@Transactional
+	public void anularCompra(UUID negocioId, UUID comprobanteId) {
+		// Primero se bloquean, siempre en el mismo orden; recién después se mira a qué precio vuelven.
+		ingredientes.preciosDe(negocioId, comprobanteId)
+			.stream()
+			.map(PrecioDeCompra::ingredienteId)
+			.sorted()
+			.forEach(i -> ingredientes.bloquear(negocioId, i));
+		List<PrecioDeCompra> precios = ingredientes.preciosDe(negocioId, comprobanteId);
+		ingredientes.anularPrecios(negocioId, comprobanteId);
+		precios.stream()
+			.filter(p -> !Objects.equals(p.vigente(), p.alAnular()))
+			.forEach(p -> ingredientes.volverA(negocioId, p.ingredienteId(), p.alAnular()));
 	}
 
 	/** Precio con 2 decimales y mayor que cero. */

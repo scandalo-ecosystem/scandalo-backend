@@ -17,6 +17,7 @@ import org.springframework.stereotype.Repository;
 import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
+import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.dominio.Unidad;
 
 /** INGREDIENTES e HISTORIAL_PRECIOS. Todo método filtra por negocio (RNF-05). */
@@ -160,6 +161,59 @@ public class RepositorioIngredientes {
 			.param("origen", origen.name())
 			.param("usuario", usuarioId)
 			.param("comprobante", comprobanteId)
+			.update();
+	}
+
+	/**
+	 * Precios que dejó un comprobante y a cuál vuelve cada insumo si se anula (ID-5). Solo vuelve si su costo
+	 * vigente salió de ese comprobante: con un precio posterior queda como está. Después de anularlo, los dos
+	 * valores son iguales.
+	 */
+	public List<PrecioDeCompra> preciosDe(UUID negocioId, UUID comprobanteId) {
+		return jdbc.sql("""
+				select i.id, i.nombre, i.unidad_medida, h.precio_unitario,
+				       nullif(i.costo_unitario_actual, 0) as vigente,
+				       nullif(case when ultimo.comprobante_id = h.comprobante_id
+				                        and ultimo.precio_unitario = i.costo_unitario_actual
+				                   then coalesce(anterior.precio_unitario, 0)
+				                   else i.costo_unitario_actual end, 0) as al_anular
+				from public.historial_precios h join public.ingredientes i on i.id = h.ingrediente_id
+				left join lateral (select u.comprobante_id, u.precio_unitario from public.historial_precios u
+				    where u.ingrediente_id = i.id and not u.anulado
+				    order by u.fecha_registro desc, u.id desc limit 1) ultimo on true
+				left join lateral (select a.precio_unitario from public.historial_precios a
+				    where a.ingrediente_id = i.id and not a.anulado
+				    and a.comprobante_id is distinct from h.comprobante_id
+				    order by a.fecha_registro desc, a.id desc limit 1) anterior on true
+				where i.negocio_id = :negocio and h.comprobante_id = :comprobante
+				order by i.nombre, i.id""")
+			.param("negocio", negocioId)
+			.param("comprobante", comprobanteId)
+			.query((rs, n) -> new PrecioDeCompra(rs.getObject("id", UUID.class), rs.getString("nombre"),
+					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("precio_unitario"),
+					rs.getBigDecimal("vigente"), rs.getBigDecimal("al_anular")))
+			.list();
+	}
+
+	/** Los precios del comprobante dejan de contar, pero no se borran (RNF-12). */
+	public void anularPrecios(UUID negocioId, UUID comprobanteId) {
+		jdbc.sql("""
+				update public.historial_precios set anulado = true
+				where comprobante_id = :comprobante
+				and ingrediente_id in (select id from public.ingredientes where negocio_id = :negocio)""")
+			.param("negocio", negocioId)
+			.param("comprobante", comprobanteId)
+			.update();
+	}
+
+	/** Vuelve a un costo que ya está en el historial, sin agregar otro renglón; null lo deja sin precio. */
+	public void volverA(UUID negocioId, UUID id, BigDecimal precio) {
+		jdbc.sql("""
+				update public.ingredientes set costo_unitario_actual = coalesce(cast(:precio as numeric), 0)
+				where negocio_id = :negocio and id = :id""")
+			.param("negocio", negocioId)
+			.param("id", id)
+			.param("precio", precio)
 			.update();
 	}
 
