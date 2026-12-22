@@ -21,11 +21,13 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.sg.servicio.ClienteAuth;
+import ar.com.scandalo.sg.servicio.ServicioRecuperacion;
 import ar.com.scandalo.sg.servicio.ServicioRegistro;
 
 /**
  * Adaptador de Supabase Auth con la clave publicable (Arquitectura, seguridad): alta, ingreso con
- * contraseña, renovación, reenvío del correo de verificación y cierre de sesión. Los correos llevan
+ * contraseña, renovación, reenvío del correo de verificación, recuperación de la contraseña y cierre de
+ * sesión. Los correos llevan
  * el enlace a {web}/ingresar?verificada=1 (SG-1.1).
  */
 @Component
@@ -47,6 +49,8 @@ public class ClienteAuthSupabase implements ClienteAuth {
 
 	private final String destinoVerificacion;
 
+	private final String destinoRecuperacion;
+
 	public ClienteAuthSupabase(RestClient.Builder builder, @Value("${scandalo.supabase.url}") String url,
 			@Value("${scandalo.supabase.clave-publica}") String clavePublica,
 			@Value("${scandalo.web.url}") String webUrl) {
@@ -54,6 +58,7 @@ public class ClienteAuthSupabase implements ClienteAuth {
 		this.url = url.replaceAll("/+$", "");
 		this.clavePublica = clavePublica;
 		this.destinoVerificacion = webUrl.replaceAll("/+$", "") + "/ingresar?verificada=1";
+		this.destinoRecuperacion = webUrl.replaceAll("/+$", "") + "/nueva-contrasena";
 	}
 
 	private URI uri(String ruta, String parametro, String valor) {
@@ -187,6 +192,63 @@ public class ClienteAuthSupabase implements ClienteAuth {
 			log.warn("Supabase Auth no respondió al reenvío", e);
 			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
 		}
+	}
+
+	@Override
+	public void recuperar(String email) {
+		try {
+			http.post()
+				.uri(uri("/auth/v1/recover", "redirect_to", destinoRecuperacion))
+				.header("apikey", clavePublica)
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(Map.of("email", email))
+				.retrieve()
+				.onStatus(HttpStatusCode::isError, (req, res) -> {
+					log.warn("Supabase Auth rechazó la recuperación: {} {}", res.getStatusCode().value(), cuerpo(res));
+					throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+				})
+				.toBodilessEntity();
+		}
+		catch (RestClientException e) {
+			log.warn("Supabase Auth no respondió a la recuperación", e);
+			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+		}
+	}
+
+	@Override
+	public String cambiarContrasena(String tokenAcceso, String contrasena) {
+		Map<?, ?> usuario;
+		try {
+			usuario = http.put()
+				.uri(uri("/auth/v1/user", null, null))
+				.header("apikey", clavePublica)
+				.header("Authorization", "Bearer " + tokenAcceso)
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(Map.of("password", contrasena))
+				.retrieve()
+				.onStatus(HttpStatusCode::isError, (req, res) -> {
+					int estado = res.getStatusCode().value();
+					String detalle = cuerpo(res);
+					if (detalle.contains("same_password")) {
+						throw new ErrorDeNegocio(400, ServicioRecuperacion.CONTRASENA_REPETIDA);
+					}
+					if (estado == 401 || estado == 403 || detalle.contains("session_not_found")
+							|| detalle.contains("bad_jwt")) {
+						throw new ErrorDeNegocio(401, ServicioRecuperacion.ENLACE_VENCIDO);
+					}
+					log.warn("Supabase Auth rechazó el cambio de contraseña: {} {}", estado, detalle);
+					throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+				})
+				.body(Map.class);
+		}
+		catch (RestClientException e) {
+			log.warn("Supabase Auth no respondió al cambio de contraseña", e);
+			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+		}
+		if (usuario == null || usuario.get("email") == null) {
+			throw new ErrorDeNegocio(503, INGRESO_NO_DISPONIBLE);
+		}
+		return usuario.get("email").toString();
 	}
 
 	@Override

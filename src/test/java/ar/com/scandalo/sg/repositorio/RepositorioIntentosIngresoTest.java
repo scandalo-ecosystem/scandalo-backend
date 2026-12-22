@@ -41,4 +41,15 @@ class RepositorioIntentosIngresoTest {
 		assertThat(intentos.bloquearFila(correo)).isEqualTo(new RegistroIntentos(5, hasta));
 	}
 
+	@Test
+	void sg4ReiniciarBorraElBloqueo() {
+		String correo = "reinicio-" + UUID.randomUUID() + "@ejemplo.com";
+		intentos.bloquearFila(correo);
+		intentos.guardar(correo, new RegistroIntentos(5, Instant.now().plusSeconds(900)), Instant.now());
+
+		intentos.reiniciar(correo);
+
+		assertThat(intentos.bloquearFila(correo)).isEqualTo(RegistroIntentos.nuevo());
+	}
+
 }

@@ -20,6 +20,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
+import ar.com.scandalo.sg.servicio.ServicioRecuperacion;
 import ar.com.scandalo.sg.servicio.ServicioRegistro;
 
 /** Llamada a Supabase Auth del registro con correo (SG-1, SG-1.1, SG-1.3). */
@@ -205,6 +206,66 @@ class ClienteAuthSupabaseTest {
 
 		cliente.salir("vencido");
 		servidor.verify();
+	}
+
+	@Test
+	void sg4PideElCorreoDeRecuperacionConElDestino() {
+		servidor.expect(requestTo(BASE + "/recover?redirect_to=https://scandalo.vercel.app/nueva-contrasena"))
+			.andExpect(method(HttpMethod.POST))
+			.andExpect(content().json("""
+					{"email": "ana@ejemplo.com"}"""))
+			.andRespond(withSuccess());
+
+		cliente.recuperar("ana@ejemplo.com");
+		servidor.verify();
+	}
+
+	@Test
+	void sg4RecuperacionRechazadaEs503() {
+		servidor.expect(requestTo(BASE + "/recover?redirect_to=https://scandalo.vercel.app/nueva-contrasena"))
+			.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+
+		assertThatThrownBy(() -> cliente.recuperar("ana@ejemplo.com")).isInstanceOf(ErrorDeNegocio.class);
+	}
+
+	@Test
+	void sg4CambiaLaContrasenaConElTokenDelEnlace() {
+		servidor.expect(requestTo(BASE + "/user"))
+			.andExpect(method(HttpMethod.PUT))
+			.andExpect(header("Authorization", "Bearer token-recuperacion"))
+			.andExpect(content().json("""
+					{"password": "Cocina2027"}"""))
+			.andRespond(withSuccess("""
+					{"id": "x", "email": "ana@ejemplo.com"}""", MediaType.APPLICATION_JSON));
+
+		assertThat(cliente.cambiarContrasena("token-recuperacion", "Cocina2027")).isEqualTo("ana@ejemplo.com");
+	}
+
+	@Test
+	void sg4TokenVencidoEs401ConElMensaje() {
+		servidor.expect(requestTo(BASE + "/user")).andRespond(withStatus(HttpStatus.UNAUTHORIZED)
+			.body("{\"error_code\":\"bad_jwt\"}").contentType(MediaType.APPLICATION_JSON));
+
+		assertThatThrownBy(() -> cliente.cambiarContrasena("viejo", "Cocina2027"))
+			.isInstanceOfSatisfying(ErrorDeNegocio.class, e -> assertThat(e.estado()).isEqualTo(401))
+			.hasMessage(ServicioRecuperacion.ENLACE_VENCIDO);
+	}
+
+	@Test
+	void sg4MismaContrasenaEs400() {
+		servidor.expect(requestTo(BASE + "/user")).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+			.body("{\"error_code\":\"same_password\"}").contentType(MediaType.APPLICATION_JSON));
+
+		assertThatThrownBy(() -> cliente.cambiarContrasena("token", "Cocina2026"))
+			.hasMessage(ServicioRecuperacion.CONTRASENA_REPETIDA);
+	}
+
+	@Test
+	void sg4ErrorDelServidorEs503() {
+		servidor.expect(requestTo(BASE + "/user")).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+		assertThatThrownBy(() -> cliente.cambiarContrasena("token", "Cocina2027"))
+			.isInstanceOfSatisfying(ErrorDeNegocio.class, e -> assertThat(e.estado()).isEqualTo(503));
 	}
 
 }

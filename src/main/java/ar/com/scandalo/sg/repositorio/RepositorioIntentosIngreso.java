@@ -51,4 +51,9 @@ public class RepositorioIntentosIngreso {
 			.update();
 	}
 
+	/** Borra los intentos y el bloqueo del correo, por ejemplo al recuperar la contraseña. */
+	public void reiniciar(String email) {
+		jdbc.sql("delete from public.intentos_ingreso where email = :email").param("email", email).update();
+	}
+
 }

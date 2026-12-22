@@ -34,6 +34,15 @@ public interface ClienteAuth {
 	/** Envía otra vez el correo de verificación de una cuenta sin confirmar. */
 	void reenviarVerificacion(String email);
 
+	/** Hace enviar el correo con el enlace para definir una contraseña nueva (SG-4). */
+	void recuperar(String email);
+
+	/**
+	 * Cambia la contraseña con el token de la sesión de recuperación.
+	 * @return el correo de la cuenta; error 401 si el token venció o ya se usó
+	 */
+	String cambiarContrasena(String tokenAcceso, String contrasena);
+
 	/** Revoca la sesión de este dispositivo. */
 	void salir(String tokenAcceso);
 

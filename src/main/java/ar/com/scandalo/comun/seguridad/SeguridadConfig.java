@@ -28,7 +28,7 @@ import org.springframework.security.web.SecurityFilterChain;
 public class SeguridadConfig {
 
 	static final String[] PUBLICOS = { "/estado", "/auth/registrar", "/auth/ingresar", "/auth/renovar",
-			"/auth/reenviar-verificacion" };
+			"/auth/reenviar-verificacion", "/auth/recuperar", "/auth/nueva-contrasena" };
 
 	@Bean
 	SecurityFilterChain seguridad(HttpSecurity http) throws Exception {
