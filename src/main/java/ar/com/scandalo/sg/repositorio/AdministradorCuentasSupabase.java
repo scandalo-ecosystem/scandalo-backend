@@ -15,7 +15,7 @@ import ar.com.scandalo.sg.servicio.AdministradorCuentas;
 import ar.com.scandalo.sg.servicio.ServicioPerfil;
 
 /**
- * Borrado de cuentas en Supabase Auth. Es el único uso de la clave secreta, que nunca se escribe en el
+ * Borrado de cuentas en Supabase Auth. Usa la clave secreta, que nunca se escribe en el
  * log. Sin la clave cargada el backend arranca igual y la baja responde 503.
  */
 @Component
