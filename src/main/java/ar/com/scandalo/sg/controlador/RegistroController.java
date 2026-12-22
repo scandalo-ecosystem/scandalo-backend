@@ -19,7 +19,7 @@ public class RegistroController {
 
 	public record SolicitudRegistro(@NotBlank @Size(max = 120) String nombre,
 			@NotBlank @Email @Size(max = 254) String email, @NotNull @Size(max = 72) String contrasena,
-			Boolean aceptaDocumentos) {
+			Boolean aceptaDocumentos) implements ConCorreo {
 	}
 
 	public record RespuestaRegistro(String email) {
