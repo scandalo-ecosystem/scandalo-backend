@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class ManejadorDeErrores {
 
-	static final String DATOS_INVALIDOS = "Revisá los datos ingresados.";
+	public static final String DATOS_INVALIDOS = "Revisá los datos ingresados.";
 
 	public record RespuestaError(String mensaje, List<String> detalles) {
 	}
