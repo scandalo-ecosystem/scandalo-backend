@@ -139,7 +139,10 @@ public class RepositorioAlertas {
 	public List<Alerta> listar(UUID negocioId, Filtro filtro, int limite, long desde) {
 		return filtrar("""
 				select a.id, a.tipo_alerta, a.nivel_severidad, a.titulo, a.mensaje, a.entidad_id, a.leida, a.resuelta,
-				       a.created_at from public.alertas a""" + FILTRO + """
+				       a.created_at,
+				       case a.entidad_tipo when 'COMPROBANTE' then (select c.estado from public.comprobantes c
+				           where c.id = a.entidad_id and c.negocio_id = a.negocio_id) end as estado
+				from public.alertas a""" + FILTRO + """
 
 				order by case a.nivel_severidad when 'CRITICAL' then 0 when 'WARNING' then 1 else 2 end,
 				    a.created_at desc, a.id limit :limite offset :desde""", negocioId, filtro)
@@ -148,7 +151,8 @@ public class RepositorioAlertas {
 			.query((rs, n) -> new Alerta(rs.getObject("id", UUID.class),
 					TipoAlerta.valueOf(rs.getString("tipo_alerta")),
 					Severidad.valueOf(rs.getString("nivel_severidad")), rs.getString("titulo"), rs.getString("mensaje"),
-					rs.getObject("entidad_id", UUID.class), rs.getBoolean("leida"), rs.getBoolean("resuelta"),
+					rs.getObject("entidad_id", UUID.class), rs.getString("estado"), rs.getBoolean("leida"),
+					rs.getBoolean("resuelta"),
 					rs.getObject("created_at", OffsetDateTime.class).toInstant()))
 			.list();
 	}

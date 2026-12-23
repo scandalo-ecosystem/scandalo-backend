@@ -14,6 +14,8 @@ import ar.com.scandalo.an.dominio.AlertaNueva;
 import ar.com.scandalo.an.dominio.TipoAlerta;
 import ar.com.scandalo.an.repositorio.RepositorioAlertas;
 import ar.com.scandalo.an.repositorio.RepositorioAlertas.Configuracion;
+import ar.com.scandalo.id.dominio.ComprobanteEliminado;
+import ar.com.scandalo.id.dominio.ComprobanteResuelto;
 import ar.com.scandalo.in.dominio.CostosCambiados;
 import ar.com.scandalo.in.dominio.CostosCambiados.Cambio;
 import ar.com.scandalo.in.dominio.CostosCambiados.Motivo;
@@ -76,6 +78,19 @@ public class GeneradorAlertas {
 		if (!enRiesgo.isEmpty() && alertas.configuracion(evento.negocioId()).margen()) {
 			alertas.guardar(evento.negocioId(), enRiesgo, false);
 		}
+	}
+
+	/** La alerta de un comprobante la crea el servicio OCR al terminar de leerlo (CU-09); acá se cierra. */
+	@EventListener
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void cerrar(ComprobanteResuelto evento) {
+		alertas.cerrar(evento.negocioId(), TipoAlerta.OCR_PENDIENTE, List.of(evento.comprobanteId()));
+	}
+
+	@EventListener
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void olvidar(ComprobanteEliminado evento) {
+		alertas.eliminarDe(evento.negocioId(), evento.comprobanteId());
 	}
 
 	@EventListener

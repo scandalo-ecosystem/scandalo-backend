@@ -317,6 +317,55 @@ class AlertasIntegracionTest {
 		assertThat(alertas()).isEmpty();
 	}
 
+	/** Como lo deja el servicio OCR, con su aviso. */
+	private UUID leido(String estado) {
+		UUID comprobante = jdbc.sql("""
+				insert into public.comprobantes (negocio_id, tipo, estado, origen) values (:n, 'FACTURA', :e, 'OCR')
+				returning id""")
+			.param("n", resto)
+			.param("e", estado)
+			.query(UUID.class)
+			.single();
+		jdbc.sql("""
+				insert into public.alertas
+				    (negocio_id, tipo_alerta, nivel_severidad, titulo, mensaje, entidad_tipo, entidad_id)
+				values (:n, 'OCR_PENDIENTE', 'INFO', 'Aviso', 'Aviso', 'COMPROBANTE', :c)""")
+			.param("n", resto)
+			.param("c", comprobante)
+			.update();
+		return comprobante;
+	}
+
+	private static final String BORRADOR = """
+			{"tipo": "FACTURA", "proveedorId": null, "numero": null, "fecha": null, "total": null, "items": []}""";
+
+	@Test
+	void an1ElAvisoDeUnComprobanteSeCierraAlConfirmarlo() {
+		UUID id = leido("POR_REVISAR");
+		assertThat(pedir(HttpMethod.PUT, "/comprobantes/" + id , BORRADOR)).hasStatus2xxSuccessful();
+		assertThat(alertas()).containsExactly("OCR_PENDIENTE INFO f f Aviso");
+
+		UUID proveedor = jdbc.sql("""
+				insert into public.proveedores (negocio_id, razon_social, cuit) values (:n, 'Mayorista', '30-71234567-1')
+				returning id""").param("n", resto).query(UUID.class).single();
+		assertThat(pedir(HttpMethod.POST, "/comprobantes/" + id + "/confirmar", """
+				{"tipo": "FACTURA", "proveedorId": "%s", "numero": "A-1", "fecha": "%s", "total": 1000, "items": [%s]}"""
+			.formatted(proveedor, LocalDate.now().minusDays(1), renglon(queso, "7800")))).hasStatus2xxSuccessful();
+		assertThat(alertas()).containsExactly("OCR_PENDIENTE INFO t t Aviso");
+	}
+
+	@Test
+	void an1ElAvisoDeErrorSeCierraAlCargarloAManoYSeBorraAlDescartar() {
+		UUID aMano = leido("CON_ERROR");
+		UUID descartado = leido("CON_ERROR");
+		rol("ENCARGADO");
+		assertThat(ver("?tipo=OCR_PENDIENTE")).bodyJson().isLenientlyEqualTo("""
+				{"total": 2, "cantidades": {"bajas": 2}, "alertas": [{"estado": "CON_ERROR"}, {"estado": "CON_ERROR"}]}""");
+		assertThat(pedir(HttpMethod.PUT, "/comprobantes/" + aMano , BORRADOR)).hasStatus2xxSuccessful();
+		assertThat(pedir(HttpMethod.DELETE, "/comprobantes/" + descartado, "")).hasStatus(204);
+		assertThat(alertas()).containsExactly("OCR_PENDIENTE INFO t t Aviso");
+	}
+
 	@Test
 	void an2BandejaOrdenadaConFiltrosYCantidades() {
 		ajustar(queso, "8190");

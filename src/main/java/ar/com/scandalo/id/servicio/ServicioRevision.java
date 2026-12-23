@@ -23,6 +23,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -35,6 +36,7 @@ import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
+import ar.com.scandalo.id.dominio.ComprobanteResuelto;
 import ar.com.scandalo.id.dominio.EstadoComprobante;
 import ar.com.scandalo.id.dominio.ItemRevisado;
 import ar.com.scandalo.id.dominio.PreciosDeFactura;
@@ -130,17 +132,20 @@ public class ServicioRevision {
 
 	private final Clock reloj;
 
+	private final ApplicationEventPublisher eventos;
+
 	private final TransactionTemplate transaccion;
 
 	public ServicioRevision(RepositorioRevision revision, RepositorioComprobantes comprobantes,
 			RepositorioProveedores proveedores, RepositorioIngredientes ingredientes, ServicioCostos costos,
-			Clock reloj, PlatformTransactionManager transacciones) {
+			Clock reloj, ApplicationEventPublisher eventos, PlatformTransactionManager transacciones) {
 		this.revision = revision;
 		this.comprobantes = comprobantes;
 		this.proveedores = proveedores;
 		this.ingredientes = ingredientes;
 		this.costos = costos;
 		this.reloj = reloj;
+		this.eventos = eventos;
 		this.transaccion = new TransactionTemplate(transacciones);
 	}
 
@@ -203,8 +208,13 @@ public class ServicioRevision {
 	public void guardar(NegocioActivo negocio, UUID id, DatosRevision d) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		Validados v = validar(d);
-		bloquear(negocio.negocioId(), id, v);
-		revision.guardar(negocio.negocioId(), id, v.datos(), v.items());
+		UUID n = negocio.negocioId();
+		EstadoComprobante antes = bloquearRevisable(n, id);
+		bloquearRelacionados(n, v);
+		revision.guardar(n, id, v.datos(), v.items());
+		if (antes == EstadoComprobante.CON_ERROR) {
+			eventos.publishEvent(new ComprobanteResuelto(n, id));
+		}
 	}
 
 	/**
@@ -229,7 +239,9 @@ public class ServicioRevision {
 
 	private void confirmar(NegocioActivo negocio, UUID id, Validados v) {
 		UUID n = negocio.negocioId();
-		Map<UUID, Unidad> unidades = bloquear(n, id, v);
+		// Primero el comprobante y después sus insumos, para que dos confirmaciones a la vez no se traben.
+		bloquearRevisable(n, id);
+		Map<UUID, Unidad> unidades = bloquearRelacionados(n, v);
 		List<ItemRevisado> incluidos = v.items().stream().filter(i -> !i.excluido()).toList();
 		exigirCompleto(v.datos(), v.items(), unidades);
 		repetido(n, v.datos()).ifPresent(e -> {
@@ -237,6 +249,7 @@ public class ServicioRevision {
 		});
 		revision.guardar(n, id, v.datos(), v.items());
 		revision.confirmar(n, id, negocio.usuarioId());
+		eventos.publishEvent(new ComprobanteResuelto(n, id));
 		if (v.datos().tipo() == TipoComprobante.FACTURA) {
 			costos.registrarCompra(negocio, PreciosDeFactura.calcular(incluidos, unidades), id);
 		}
@@ -244,15 +257,15 @@ public class ServicioRevision {
 				incluidos.stream().map(ItemRevisado::ingredienteId).collect(Collectors.toSet()));
 	}
 
-	/**
-	 * Bloquea el comprobante y sus insumos, siempre en el mismo orden para que dos confirmaciones a la vez
-	 * no se traben, y devuelve la unidad de cada insumo.
-	 */
-	private Map<UUID, Unidad> bloquear(UUID negocioId, UUID id, Validados v) {
-		exigirRevisable(comprobantes.bloquear(negocioId, id).orElseThrow(ServicioRevision::noExiste).estado());
-		return bloquearRelacionados(negocioId, v);
+	private EstadoComprobante bloquearRevisable(UUID negocioId, UUID id) {
+		EstadoComprobante estado = comprobantes.bloquear(negocioId, id)
+			.orElseThrow(ServicioRevision::noExiste)
+			.estado();
+		exigirRevisable(estado);
+		return estado;
 	}
 
+	/** Bloquea los insumos, siempre en el mismo orden, y devuelve la unidad de cada uno. */
 	private Map<UUID, Unidad> bloquearRelacionados(UUID negocioId, Validados v) {
 		if (v.datos().proveedorId() != null
 				&& proveedores.buscar(negocioId, v.datos().proveedorId()).filter(Proveedor::activo).isEmpty()) {
