@@ -268,7 +268,7 @@ class ConfiguracionNegocioIntegracionTest {
 		assertThat(r).hasStatusOk().hasHeader("Content-Type", "application/zip").hasHeader("Cache-Control", "no-store");
 		Map<String, String> planillas = descomprimir(r.getResponse().getContentAsByteArray());
 		assertThat(planillas).containsOnlyKeys("insumos.csv", "precios.csv", "proveedores.csv", "platos.csv",
-				"recetas.csv", "comprobantes.csv", "renglones.csv");
+				"recetas.csv", "comprobantes.csv", "renglones.csv", "pedidos.csv");
 		assertThat(planillas.values()).allSatisfy(p -> assertThat(p).startsWith("\uFEFF").doesNotContain("Ajeno"));
 		assertThat(planillas.get("insumos.csv")).contains("\r\n'=1+1;Lácteos;kg;1850,50;0,000;;\r\n");
 		assertThat(planillas.get("precios.csv")).contains("'=1+1;").contains(";1850,50;Ajuste manual;;No\r\n");
@@ -278,6 +278,7 @@ class ConfiguracionNegocioIntegracionTest {
 		assertThat(planillas.get("comprobantes.csv"))
 			.contains("Factura;A-1;Distribuidora;23/12/2026;1850,50;Confirmado;");
 		assertThat(planillas.get("renglones.csv")).contains("A-1;Distribuidora;Queso;'=1+1;1,000;kg;1850,50;1850,50;No\r\n");
+		assertThat(planillas.get("pedidos.csv")).contains("\r\nDistribuidora;Borrador;").contains(";;;;'=1+1;1,000;;kg;\r\n");
 	}
 
 	private static Map<String, String> descomprimir(byte[] zip) throws IOException {

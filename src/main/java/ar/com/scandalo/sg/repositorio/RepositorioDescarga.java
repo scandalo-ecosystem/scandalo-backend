@@ -75,6 +75,20 @@ public class RepositorioDescarga {
 				left join public.proveedores p on p.id = c.proveedor_id
 				left join public.ingredientes i on i.id = r.ingrediente_id
 				where c.negocio_id = :n order by c.created_at, c.id, r.id""".formatted(unidad("r.unidad")));
+		CONSULTAS.put("pedidos", """
+				select p.razon_social as "Proveedor",
+				       case o.estado when 'COMPLETADO' then 'Recibido' when 'ENVIADO' then 'Enviado' else 'Borrador' end
+				           as "Estado",
+				       %s as "Creado", %s as "Enviado",
+				       case o.canal_envio when 'EMAIL' then 'Correo' when 'WHATSAPP' then 'WhatsApp' end as "Canal",
+				       %s as "Recibido", i.nombre as "Insumo", r.cantidad_solicitada as "Cantidad pedida",
+				       r.cantidad_recibida as "Cantidad recibida", %s as "Unidad",
+				       r.precio_unitario_estimado as "Precio estimado"
+				from public.pedido_items r join public.pedidos_proveedor o on o.id = r.pedido_id
+				join public.proveedores p on p.id = o.proveedor_id
+				join public.ingredientes i on i.id = r.ingrediente_id
+				where o.negocio_id = :n order by o.created_at, o.id, i.nombre""".formatted(momento("o.created_at"),
+				momento("o.fecha_envio"), momento("o.fecha_recepcion"), unidad("i.unidad_medida")));
 	}
 
 	private final JdbcClient jdbc;

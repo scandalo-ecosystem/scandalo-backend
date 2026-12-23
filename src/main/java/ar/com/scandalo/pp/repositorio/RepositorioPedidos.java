@@ -7,12 +7,14 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import ar.com.scandalo.id.dominio.TipoComprobante;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.pp.dominio.CanalEnvio;
 import ar.com.scandalo.pp.dominio.EstadoPedido;
@@ -20,7 +22,7 @@ import ar.com.scandalo.pp.dominio.FormaPago;
 import ar.com.scandalo.pp.dominio.Pedido;
 import ar.com.scandalo.pp.dominio.Pedido.Renglon;
 
-/** PEDIDOS_PROVEEDOR y PEDIDO_ITEMS (PP-3, PP-4). Todo método filtra por negocio (RNF-05). */
+/** PEDIDOS_PROVEEDOR y PEDIDO_ITEMS (PP-3 a PP-5). Todo método filtra por negocio (RNF-05). */
 @Repository
 public class RepositorioPedidos {
 
@@ -32,6 +34,18 @@ public class RepositorioPedidos {
 	/** {@code fecha}: la de envío o, en un borrador, la de creación. */
 	public record Resumen(UUID id, EstadoPedido estado, CanalEnvio canal, Instant fecha, BigDecimal total,
 			int insumos) {
+	}
+
+	/** Pedido enviado que todavía no llegó. */
+	public record Pendiente(UUID id, Instant enviado, BigDecimal total, List<UUID> insumos) {
+	}
+
+	/** El comprobante que completó un pedido. */
+	public record ComprobanteDelPedido(UUID id, TipoComprobante tipo, String numero, LocalDate fecha) {
+	}
+
+	/** Lo que trajo un comprobante; {@code unidad} es la del papel y {@code unidadInsumo}, la del insumo. */
+	public record Traido(UUID ingredienteId, String nombre, Unidad unidadInsumo, BigDecimal cantidad, Unidad unidad) {
 	}
 
 	private final JdbcClient jdbc;
@@ -114,16 +128,111 @@ public class RepositorioPedidos {
 			.list();
 	}
 
-	/** Cuándo se mandó el último que todavía no llegó. */
-	public Optional<Instant> sinRecibir(UUID negocioId, UUID proveedorId) {
+	/** Cuándo se mandó, desde esa fecha, el último que todavía no llegó. */
+	public Optional<Instant> sinRecibir(UUID negocioId, UUID proveedorId, Instant desde) {
 		return jdbc.sql("""
 				select fecha_envio from public.pedidos_proveedor
 				where negocio_id = :negocio and proveedor_id = :proveedor and estado = 'ENVIADO'
-				order by fecha_envio desc limit 1""")
+				and fecha_envio >= :desde order by fecha_envio desc limit 1""")
 			.param("negocio", negocioId)
 			.param("proveedor", proveedorId)
+			.param("desde", Timestamp.from(desde))
 			.query((rs, i) -> instante(rs, "fecha_envio"))
 			.optional();
+	}
+
+	/** Los enviados desde esa fecha que todavía no llegaron. */
+	public List<Pendiente> pendientes(UUID negocioId, UUID proveedorId, Instant desde) {
+		return jdbc.sql("""
+				select p.id, p.fecha_envio, p.total_estimado,
+				       array(select i.ingrediente_id from public.pedido_items i where i.pedido_id = p.id) as insumos
+				from public.pedidos_proveedor p
+				where p.negocio_id = :negocio and p.proveedor_id = :proveedor and p.estado = 'ENVIADO'
+				and p.fecha_envio >= :desde order by p.fecha_envio desc, p.id""")
+			.param("negocio", negocioId)
+			.param("proveedor", proveedorId)
+			.param("desde", Timestamp.from(desde))
+			.query((rs, i) -> new Pendiente(rs.getObject("id", UUID.class), instante(rs, "fecha_envio"),
+					rs.getBigDecimal("total_estimado"), List.of((UUID[]) rs.getArray("insumos").getArray())))
+			.list();
+	}
+
+	/** Pasa a Completado; el pedido ya está bloqueado y es del negocio. */
+	public void recibir(UUID negocioId, Pedido pedido, Map<UUID, BigDecimal> cantidades, Instant cuando) {
+		jdbc.sql("""
+				update public.pedidos_proveedor set estado = 'COMPLETADO', fecha_recepcion = :fecha
+				where negocio_id = :negocio and id = :id""")
+			.param("negocio", negocioId)
+			.param("id", pedido.id())
+			.param("fecha", Timestamp.from(cuando))
+			.update();
+		List<UUID> insumos = pedido.renglones().stream().map(Renglon::ingredienteId).toList();
+		jdbc.sql("""
+				update public.pedido_items i set cantidad_recibida = t.cantidad
+				from unnest(cast(:insumos as uuid[]), cast(:cantidades as numeric[])) as t (insumo, cantidad)
+				where i.pedido_id = :id and i.ingrediente_id = t.insumo""")
+			.param("id", pedido.id())
+			.param("insumos", insumos.stream().map(UUID::toString).toArray(String[]::new))
+			.param("cantidades",
+					insumos.stream()
+						.map(i -> cantidades.getOrDefault(i, BigDecimal.ZERO).toPlainString())
+						.toArray(String[]::new))
+			.update();
+	}
+
+	/** El pedido que completó ese comprobante, si hubo uno, vuelve a Enviado sin nada recibido. */
+	public void deshacerRecepcion(UUID negocioId, UUID comprobanteId) {
+		jdbc.sql("""
+				with pedido as (
+				    update public.pedidos_proveedor set estado = 'ENVIADO', fecha_recepcion = null
+				    where negocio_id = :negocio and estado = 'COMPLETADO' and id =
+				        (select pedido_id from public.comprobantes where negocio_id = :negocio and id = :comprobante)
+				    returning id)
+				update public.pedido_items set cantidad_recibida = null where pedido_id in (select id from pedido)""")
+			.param("negocio", negocioId)
+			.param("comprobante", comprobanteId)
+			.update();
+	}
+
+	/** El que lo completó; los anulados y los que están por revisar no cuentan. */
+	public Optional<ComprobanteDelPedido> comprobante(UUID negocioId, UUID pedidoId) {
+		return jdbc.sql("""
+				select id, tipo, numero_comprobante, fecha_emision from public.comprobantes
+				where negocio_id = :negocio and pedido_id = :pedido and estado = 'CONFIRMADO'""")
+			.param("negocio", negocioId)
+			.param("pedido", pedidoId)
+			.query((rs, i) -> new ComprobanteDelPedido(rs.getObject("id", UUID.class),
+					TipoComprobante.valueOf(rs.getString("tipo")), rs.getString("numero_comprobante"),
+					rs.getObject("fecha_emision", LocalDate.class)))
+			.optional();
+	}
+
+	/** Renglones de un comprobante con insumos que no estaban en el pedido. */
+	public List<Traido> fueraDelPedido(UUID negocioId, UUID comprobanteId) {
+		return jdbc.sql("""
+				select g.id, g.nombre, g.unidad_medida, ci.cantidad, ci.unidad
+				from public.comprobante_items ci join public.comprobantes c on c.id = ci.comprobante_id
+				join public.ingredientes g on g.id = ci.ingrediente_id
+				where c.negocio_id = :negocio and c.id = :comprobante and not ci.excluido
+				and not exists (select 1 from public.pedido_items i
+				    where i.pedido_id = c.pedido_id and i.ingrediente_id = ci.ingrediente_id)
+				order by lower(g.nombre), g.id""")
+			.param("negocio", negocioId)
+			.param("comprobante", comprobanteId)
+			.query((rs, i) -> new Traido(rs.getObject("id", UUID.class), rs.getString("nombre"),
+					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("cantidad"),
+					Unidad.valueOf(rs.getString("unidad"))))
+			.list();
+	}
+
+	/** Suelta los comprobantes anulados o por revisar que lo nombran, para poder eliminarlo. */
+	public void desvincular(UUID negocioId, UUID pedidoId) {
+		jdbc.sql("""
+				update public.comprobantes set pedido_id = null
+				where negocio_id = :negocio and pedido_id = :pedido and estado <> 'CONFIRMADO'""")
+			.param("negocio", negocioId)
+			.param("pedido", pedidoId)
+			.update();
 	}
 
 	/** Pedidos que el negocio mandó por correo desde ese momento. */
@@ -165,7 +274,7 @@ public class RepositorioPedidos {
 		return jdbc
 			.sql("""
 					select id, proveedor_id, estado, canal_envio, total_estimado, fecha_entrega, forma_pago, observaciones,
-					       created_at, fecha_envio
+					       created_at, fecha_envio, fecha_recepcion
 					from public.pedidos_proveedor where negocio_id = :negocio and id = :id""" + bloqueo)
 			.param("negocio", negocioId)
 			.param("id", id)
@@ -174,23 +283,24 @@ public class RepositorioPedidos {
 					rs.getObject("fecha_entrega", LocalDate.class),
 					rs.getString("forma_pago") == null ? null : FormaPago.valueOf(rs.getString("forma_pago")),
 					rs.getString("observaciones"), instante(rs, "created_at"), instante(rs, "fecha_envio"),
-					List.of()))
+					instante(rs, "fecha_recepcion"), List.of()))
 			.optional()
 			// Aparte y después del bloqueo: así los renglones son los últimos.
 			.map(p -> new Pedido(p.id(), p.proveedorId(), p.estado(), p.canal(), p.total(), p.entrega(), p.pago(),
-					p.observaciones(), p.creado(), p.enviado(), renglones(negocioId, id)));
+					p.observaciones(), p.creado(), p.enviado(), p.recibido(), renglones(negocioId, id)));
 	}
 
 	private List<Renglon> renglones(UUID negocioId, UUID id) {
 		return jdbc.sql("""
-				select g.id, g.nombre, g.unidad_medida, i.cantidad_solicitada, i.precio_unitario_estimado
+				select g.id, g.nombre, g.unidad_medida, i.cantidad_solicitada, i.precio_unitario_estimado,
+				       i.cantidad_recibida
 				from public.pedido_items i join public.ingredientes g on g.id = i.ingrediente_id
 				where g.negocio_id = :negocio and i.pedido_id = :id order by lower(g.nombre), g.id""")
 			.param("negocio", negocioId)
 			.param("id", id)
 			.query((rs, i) -> new Renglon(rs.getObject("id", UUID.class), rs.getString("nombre"),
 					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("cantidad_solicitada"),
-					rs.getBigDecimal("precio_unitario_estimado")))
+					rs.getBigDecimal("precio_unitario_estimado"), rs.getBigDecimal("cantidad_recibida")))
 			.list();
 	}
 

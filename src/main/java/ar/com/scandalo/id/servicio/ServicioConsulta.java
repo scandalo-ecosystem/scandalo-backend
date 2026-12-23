@@ -23,6 +23,7 @@ import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.servicio.ServicioCostos;
 import ar.com.scandalo.in.servicio.ServicioStock;
+import ar.com.scandalo.pp.servicio.ServicioRecepcion;
 
 /** Consulta y anulación de comprobantes confirmados (CU-12, ID-5, RNF-12). */
 @Service
@@ -46,14 +47,17 @@ public class ServicioConsulta {
 
 	private final ServicioStock stock;
 
+	private final ServicioRecepcion recepcion;
+
 	private final Clock reloj;
 
 	public ServicioConsulta(RepositorioConsulta consulta, RepositorioComprobantes comprobantes, ServicioCostos costos,
-			ServicioStock stock, Clock reloj) {
+			ServicioStock stock, ServicioRecepcion recepcion, Clock reloj) {
 		this.consulta = consulta;
 		this.comprobantes = comprobantes;
 		this.costos = costos;
 		this.stock = stock;
+		this.recepcion = recepcion;
 		this.reloj = reloj;
 	}
 
@@ -71,7 +75,8 @@ public class ServicioConsulta {
 
 	/**
 	 * Deshace la confirmación, todo o nada: el comprobante queda «Anulado» y cada insumo vuelve a su costo
-	 * anterior, salvo que ya tenga uno más nuevo, y descuenta el stock que sumó (CP-06.1).
+	 * anterior, salvo que ya tenga uno más nuevo, descuenta el stock que sumó (CP-06.1) y el pedido que
+	 * completó vuelve a Enviado (PP-5).
 	 * @throws ErrorDeNegocio 409 si no está confirmado
 	 */
 	@Transactional
@@ -83,6 +88,7 @@ public class ServicioConsulta {
 			throw new ErrorDeNegocio(409, NO_SE_ANULA);
 		}
 		consulta.anular(n, id, negocio.usuarioId());
+		recepcion.anular(n, id);
 		// Bloquea todos los insumos del comprobante, también los que solo sumaron stock.
 		costos.anularCompra(n, id);
 		stock.anularCompra(negocio, id);

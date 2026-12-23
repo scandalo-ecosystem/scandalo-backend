@@ -21,6 +21,7 @@ import ar.com.scandalo.id.dominio.TipoComprobante;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.Ficha;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.Firma;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ItemComprado;
+import ar.com.scandalo.id.repositorio.RepositorioConsulta.PedidoRecibido;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ProveedorConComprobantes;
 import ar.com.scandalo.id.servicio.ServicioConsulta;
 import ar.com.scandalo.id.servicio.ServicioConsulta.Detalle;
@@ -52,7 +53,7 @@ public class ConsultaController {
 
 	public record DetalleComprobante(EstadoComprobante estado, TipoComprobante tipo, Origen origen, Instant cargado,
 			String proveedor, String cuit, String numero, LocalDate fecha, BigDecimal total, Autor confirmado,
-			Autor anulado, List<Item> items, List<Precio> precios, List<Stock> stock) {
+			Autor anulado, List<Item> items, List<Precio> precios, List<Stock> stock, PedidoRecibido pedido) {
 	}
 
 	public record ParteGasto(String categoria, BigDecimal monto, int porcentaje) {
@@ -80,7 +81,7 @@ public class ConsultaController {
 				f.cuit(), f.numero(), f.fecha(), f.total(), para(f.confirmado()), para(f.anulado()),
 				d.items().stream().map(ConsultaController::para).toList(),
 				d.precios().stream().map(ConsultaController::para).toList(),
-				d.stock().stream().map(ConsultaController::para).toList());
+				d.stock().stream().map(ConsultaController::para).toList(), f.pedido());
 	}
 
 	@PostMapping("/comprobantes/{id}/anular")

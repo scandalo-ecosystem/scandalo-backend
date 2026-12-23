@@ -16,12 +16,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.pp.dominio.CanalEnvio;
+import ar.com.scandalo.pp.repositorio.RepositorioPedidos.Pendiente;
 import ar.com.scandalo.pp.repositorio.RepositorioPedidos.Resumen;
 import ar.com.scandalo.pp.servicio.ServicioPedidos;
 import ar.com.scandalo.pp.servicio.ServicioPedidos.Calculo;
 import ar.com.scandalo.pp.servicio.ServicioPedidos.DatosPedido;
 import ar.com.scandalo.pp.servicio.ServicioPedidos.Detalle;
 import ar.com.scandalo.pp.servicio.ServicioPedidos.Sugerencia;
+import ar.com.scandalo.pp.servicio.ServicioRecepcion;
 
 /** Pantalla Nuevo pedido (CU-14, CU-15, PP-3, PP-4). */
 @RestController
@@ -44,8 +46,11 @@ public class PedidosController {
 
 	private final ServicioPedidos pedidos;
 
-	public PedidosController(ServicioPedidos pedidos) {
+	private final ServicioRecepcion recepcion;
+
+	public PedidosController(ServicioPedidos pedidos, ServicioRecepcion recepcion) {
 		this.pedidos = pedidos;
+		this.recepcion = recepcion;
 	}
 
 	@PostMapping("/pedidos/sugerido")
@@ -61,6 +66,12 @@ public class PedidosController {
 	@GetMapping("/pedidos")
 	public List<Resumen> ultimos(NegocioActivo negocio, @RequestParam UUID proveedorId) {
 		return pedidos.ultimos(negocio, proveedorId);
+	}
+
+	/** Enviados que todavía no llegaron, para elegir al revisar un comprobante (PP-5). */
+	@GetMapping("/pedidos/pendientes")
+	public List<Pendiente> pendientes(NegocioActivo negocio, @RequestParam UUID proveedorId) {
+		return recepcion.pendientes(negocio, proveedorId);
 	}
 
 	@PostMapping("/pedidos")

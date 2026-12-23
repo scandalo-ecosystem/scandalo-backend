@@ -37,12 +37,12 @@ public class RepositorioRevision {
 	 */
 	public record Encabezado(EstadoComprobante estado, TipoComprobante tipo, UUID proveedorId, String numero,
 			LocalDate fecha, BigDecimal total, String archivo, Instant cargado, String proveedorLeido,
-			String cuitLeido, BigDecimal impuestos, List<String> dudas, boolean aMano) {
+			String cuitLeido, BigDecimal impuestos, List<String> dudas, boolean aMano, UUID pedidoId) {
 	}
 
-	/** Encabezado ya validado; lo que falta es null. */
+	/** Encabezado ya validado; lo que falta es null. {@code pedidoId}: el pedido que recibe (PP-5). */
 	public record DatosGuardados(TipoComprobante tipo, UUID proveedorId, String numero, LocalDate fecha,
-			BigDecimal total, List<String> dudas) {
+			BigDecimal total, List<String> dudas, UUID pedidoId) {
 	}
 
 	/** Comprobante que puede ser de la misma compra. */
@@ -66,7 +66,7 @@ public class RepositorioRevision {
 				       c.ruta_archivo, c.created_at, t.resultado ->> 'proveedor' as proveedor_leido,
 				       t.resultado ->> 'cuit' as cuit_leido, cast(t.resultado ->> 'impuestos' as numeric) as impuestos,
 				       array(select jsonb_array_elements_text(coalesce(t.resultado -> 'dudas', '[]'))) as dudas,
-				       c.origen = 'MANUAL' or c.estado = 'CON_ERROR' as a_mano
+				       c.origen = 'MANUAL' or c.estado = 'CON_ERROR' as a_mano, c.pedido_id
 				from public.comprobantes c left join public.tareas_ocr t on t.id = c.tarea_ocr_id
 				where c.negocio_id = :negocio and c.id = :id""")
 			.param("negocio", negocioId)
@@ -185,6 +185,7 @@ public class RepositorioRevision {
 				update public.comprobantes
 				set tipo = :tipo, proveedor_id = cast(:proveedor as uuid), numero_comprobante = :numero,
 				    fecha_emision = cast(:fecha as date), monto_total = :total, estado = 'POR_REVISAR',
+				    pedido_id = cast(:pedido as uuid),
 				    origen = case when estado = 'CON_ERROR' then 'MANUAL' else origen end
 				where negocio_id = :negocio and id = :id""")
 			.param("negocio", negocioId)
@@ -194,6 +195,7 @@ public class RepositorioRevision {
 			.param("numero", d.numero())
 			.param("fecha", d.fecha())
 			.param("total", d.total())
+			.param("pedido", d.pedidoId())
 			.update();
 		jdbc.sql("""
 				update public.tareas_ocr
@@ -266,7 +268,8 @@ public class RepositorioRevision {
 				rs.getBigDecimal("monto_total"), rs.getString("ruta_archivo"),
 				rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("proveedor_leido"),
 				rs.getString("cuit_leido"), rs.getBigDecimal("impuestos"),
-				List.of((String[]) rs.getArray("dudas").getArray()), rs.getBoolean("a_mano"));
+				List.of((String[]) rs.getArray("dudas").getArray()), rs.getBoolean("a_mano"),
+				rs.getObject("pedido_id", UUID.class));
 	}
 
 }

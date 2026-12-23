@@ -39,13 +39,14 @@ import ar.com.scandalo.pp.dominio.MensajePedido;
 import ar.com.scandalo.pp.dominio.Pedido;
 import ar.com.scandalo.pp.dominio.Proveedor;
 import ar.com.scandalo.pp.repositorio.RepositorioPedidos;
+import ar.com.scandalo.pp.repositorio.RepositorioPedidos.ComprobanteDelPedido;
 import ar.com.scandalo.pp.repositorio.RepositorioPedidos.DatosGuardados;
 import ar.com.scandalo.pp.repositorio.RepositorioPedidos.Resumen;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores;
 import ar.com.scandalo.sg.repositorio.RepositorioUsuarios;
 import ar.com.scandalo.sg.repositorio.RepositorioUsuarios.Usuario;
 
-/** Armado y envío de pedidos a proveedores (CU-14, CU-15, PP-3, PP-4). */
+/** Armado, envío y consulta de pedidos a proveedores (CU-14, CU-15, PP-3 a PP-5). */
 @Service
 public class ServicioPedidos {
 
@@ -91,9 +92,17 @@ public class ServicioPedidos {
 			List<Item> items) {
 	}
 
-	/** Un insumo en la pantalla: {@code cantidad} es la pedida o la sugerida, null si no hay ninguna. */
+	/**
+	 * Un insumo en la pantalla: {@code cantidad} es la pedida o la sugerida, null si no hay ninguna;
+	 * {@code diferencia}, lo recibido menos lo pedido. Lo recibido es null hasta que llega.
+	 */
 	public record Renglon(UUID id, String nombre, Unidad unidad, BigDecimal stock, BigDecimal minimo,
-			boolean elegido, BigDecimal cantidad, BigDecimal precio, BigDecimal subtotal) {
+			boolean elegido, BigDecimal cantidad, BigDecimal precio, BigDecimal subtotal, BigDecimal recibida,
+			BigDecimal diferencia) {
+	}
+
+	/** Lo que llegó sin estar en el pedido. */
+	public record Agregado(UUID id, String nombre, Unidad unidad, BigDecimal cantidad) {
 	}
 
 	public record Contacto(UUID id, String razonSocial, String telefono, String email, String observaciones,
@@ -111,10 +120,14 @@ public class ServicioPedidos {
 	public record Calculo(Map<UUID, BigDecimal> subtotales, BigDecimal total, int sinPrecio, String mensaje) {
 	}
 
-	/** {@code enlace}, solo si se mandó por WhatsApp y el proveedor sigue teniendo teléfono. */
+	/**
+	 * {@code enlace}, solo si se mandó por WhatsApp y el proveedor sigue teniendo teléfono; {@code comprobante}, el
+	 * que lo completó.
+	 */
 	public record Detalle(UUID id, EstadoPedido estado, CanalEnvio canal, Contacto proveedor, LocalDate entrega,
-			FormaPago pago, String observaciones, Instant creado, Instant enviado, BigDecimal total,
-			List<Renglon> insumos, String mensaje, String enlace) {
+			FormaPago pago, String observaciones, Instant creado, Instant enviado, Instant recibido,
+			BigDecimal total, List<Renglon> insumos, List<Agregado> agregados, ComprobanteDelPedido comprobante,
+			String mensaje, String enlace) {
 	}
 
 	private record Armado(Proveedor proveedor, DatosGuardados datos) {
@@ -169,7 +182,7 @@ public class ServicioPedidos {
 			throw noExiste();
 		}
 		Instant sinRecibir = proveedor == null ? null
-				: pedidos.sinRecibir(n, proveedor.id()).orElse(null);
+				: pedidos.sinRecibir(n, proveedor.id(), reloj.instant().minus(ServicioRecepcion.ESPERA)).orElse(null);
 		return new Sugerencia(contacto(proveedor),
 				enOrden(insumos.stream().map(i -> renglon(i, i.cantidadASugerir() != null, i.cantidadASugerir()))),
 				sinRecibir);
@@ -211,6 +224,8 @@ public class ServicioPedidos {
 	@Transactional
 	public void eliminar(NegocioActivo negocio, UUID id) {
 		exigirEdicion(negocio);
+		// Los comprobantes van antes que el pedido, como al confirmarlos.
+		pedidos.desvincular(negocio.negocioId(), id);
 		bloquearBorrador(negocio, id);
 		pedidos.eliminar(negocio.negocioId(), id);
 	}
@@ -233,15 +248,30 @@ public class ServicioPedidos {
 			Pedido.Renglon r = pedido.get(i.id());
 			return r == null ? renglon(i, false, i.cantidadASugerir())
 					: new Renglon(i.id(), i.nombre(), i.unidad(), i.stock(), i.stockMinimo(), true, r.cantidad(),
-							r.precio(), r.precio() == null ? null : subtotal(r.cantidad(), r.precio()));
+							r.precio(), r.precio() == null ? null : subtotal(r.cantidad(), r.precio()), r.recibida(),
+							r.recibida() == null ? null : r.recibida().subtract(r.cantidad()));
 		}));
+		ComprobanteDelPedido comprobante = p.estado() == EstadoPedido.COMPLETADO
+				? pedidos.comprobante(n, id).orElse(null) : null;
 		String mensaje = mensaje(negocio, proveedor, p);
 		String enlace = p.canal() == CanalEnvio.WHATSAPP && proveedor.telefono() != null
 				? canales.get(CanalEnvio.WHATSAPP)
 					.enviar(new CanalMensajeria.Envio(id, proveedor, null, mensaje, null, null))
 				: null;
 		return new Detalle(id, p.estado(), p.canal(), contacto(proveedor), p.entrega(), p.pago(), p.observaciones(),
-				p.creado(), p.enviado(), p.total(), insumos, mensaje, enlace);
+				p.creado(), p.enviado(), p.recibido(), p.total(), insumos,
+				comprobante == null ? List.of() : agregados(n, comprobante.id()), comprobante, mensaje, enlace);
+	}
+
+	/** Lo que vino sin pedirlo, sumado por insumo y en su unidad (IN-7). */
+	private List<Agregado> agregados(UUID negocioId, UUID comprobanteId) {
+		Map<UUID, Agregado> todos = new LinkedHashMap<>();
+		pedidos.fueraDelPedido(negocioId, comprobanteId)
+			.forEach(t -> todos.merge(t.ingredienteId(),
+					new Agregado(t.ingredienteId(), t.nombre(), t.unidadInsumo(),
+							t.unidad().convertir(t.cantidad(), t.unidadInsumo())),
+					(a, b) -> new Agregado(a.id(), a.nombre(), a.unidad(), a.cantidad().add(b.cantidad()))));
+		return List.copyOf(todos.values());
 	}
 
 	/** Los borradores y los últimos pedidos a un proveedor, en cualquier plan. */
@@ -361,7 +391,7 @@ public class ServicioPedidos {
 		}
 		List<Pedido.Renglon> renglones = insumos.stream()
 			.sorted(Comparator.comparing((Ingrediente i) -> i.nombre().toLowerCase()).thenComparing(i -> i.id().toString()))
-			.map(i -> new Pedido.Renglon(i.id(), i.nombre(), i.unidad(), cantidades.get(i.id()), i.precio()))
+			.map(i -> new Pedido.Renglon(i.id(), i.nombre(), i.unidad(), cantidades.get(i.id()), i.precio(), null))
 			.toList();
 		BigDecimal total = BigDecimal.ZERO;
 		for (Pedido.Renglon r : renglones) {
@@ -423,7 +453,7 @@ public class ServicioPedidos {
 
 	private static Renglon renglon(Ingrediente i, boolean elegido, BigDecimal cantidad) {
 		return new Renglon(i.id(), i.nombre(), i.unidad(), i.stock(), i.stockMinimo(), elegido, cantidad, i.precio(),
-				cantidad == null || i.precio() == null ? null : subtotal(cantidad, i.precio()));
+				cantidad == null || i.precio() == null ? null : subtotal(cantidad, i.precio()), null, null);
 	}
 
 	private static BigDecimal subtotal(BigDecimal cantidad, BigDecimal precio) {
