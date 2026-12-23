@@ -277,8 +277,7 @@ public class ServicioPlatos {
 		if (nombre.length() > LARGO_NOMBRE) {
 			throw new ErrorDeNegocio(400, NOMBRE_LARGO, List.of("nombre"));
 		}
-		CategoriaPlato categoria = vacio(d.categoria()) ? CategoriaPlato.OTROS
-				: valor(CategoriaPlato.class, d.categoria(), "categoria");
+		CategoriaPlato categoria = categoria(d.categoria());
 		int porciones = porciones(d.porciones());
 		List<DatosItem> items = items(d.items());
 		Map<UUID, InsumoUsado> insumos = porId(platos.bloquearInsumos(negocio.negocioId(), ids(items)));
@@ -362,7 +361,7 @@ public class ServicioPlatos {
 		return valor.intValueExact();
 	}
 
-	private static BigDecimal precio(BigDecimal valor) {
+	static BigDecimal precio(BigDecimal valor) {
 		if (valor == null || valor.signum() <= 0) {
 			throw new ErrorDeNegocio(400, PRECIO_INVALIDO, List.of("precio"));
 		}
@@ -399,15 +398,20 @@ public class ServicioPlatos {
 		return new ErrorDeNegocio(409, NOMBRE_REPETIDO, List.of("nombre"));
 	}
 
-	private static ErrorDeNegocio invalido(String campo) {
+	static ErrorDeNegocio invalido(String campo) {
 		return new ErrorDeNegocio(400, ManejadorDeErrores.DATOS_INVALIDOS, List.of(campo));
+	}
+
+	/** Sin elegir queda en Otros. */
+	static CategoriaPlato categoria(String texto) {
+		return vacio(texto) ? CategoriaPlato.OTROS : valor(CategoriaPlato.class, texto, "categoria");
 	}
 
 	private static boolean vacio(String texto) {
 		return texto == null || texto.isBlank();
 	}
 
-	private static String limpiar(String texto) {
+	static String limpiar(String texto) {
 		return texto == null ? "" : texto.strip().replaceAll("\\s+", " ");
 	}
 
