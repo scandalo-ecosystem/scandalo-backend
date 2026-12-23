@@ -131,16 +131,8 @@ public class ServicioPerfil {
 		return new DatosPersonales(u.nombre(), u.email(), u.fotoUrl(), u.alta(), u.consentimiento(), u.recibeResumen(),
 				negocios.delUsuario(usuarioId)
 					.stream()
-					.map(n -> new NegocioDescargado(n.nombre(), nombreDelRol(n.rol())))
+					.map(n -> new NegocioDescargado(n.nombre(), n.rol().nombre()))
 					.toList());
-	}
-
-	private static String nombreDelRol(Rol rol) {
-		return switch (rol) {
-			case DUENO -> "Dueño";
-			case ENCARGADO -> "Encargado";
-			case COCINERO -> "Cocinero";
-		};
 	}
 
 	/**
