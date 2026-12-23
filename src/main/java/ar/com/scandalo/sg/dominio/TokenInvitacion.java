@@ -8,24 +8,26 @@ import java.util.Base64;
 import java.util.HexFormat;
 
 /** Clave del enlace de invitación: la base guarda solo su huella, que no sirve para aceptar (SG-6). */
-public final class TokenInvitacion {
+public record TokenInvitacion(String valor) {
 
 	private static final SecureRandom AZAR = new SecureRandom();
 
-	private TokenInvitacion() {
-	}
-
-	public static String nuevo() {
+	public static TokenInvitacion nuevo() {
 		byte[] b = new byte[32];
 		AZAR.nextBytes(b);
-		return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+		return new TokenInvitacion(Base64.getUrlEncoder().withoutPadding().encodeToString(b));
+	}
+
+	/** Después del «#», para que el navegador no la mande a ningún servidor. */
+	public String enlace(String web) {
+		return web + "/invitacion#" + valor;
 	}
 
 	/** SHA-256 en 64 caracteres. */
-	public static String huella(String token) {
+	public String huella() {
 		try {
 			return HexFormat.of()
-				.formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));
+				.formatHex(MessageDigest.getInstance("SHA-256").digest(valor.getBytes(StandardCharsets.UTF_8)));
 		}
 		catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException(e);

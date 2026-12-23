@@ -80,7 +80,7 @@ public class ServicioEquipo {
 	public record Oferta(String negocio, Rol rol, String correo) {
 	}
 
-	private record Envio(String email, UUID quien, Rol rol, String negocio, String token) {
+	private record Envio(String email, UUID quien, Rol rol, String negocio, TokenInvitacion token) {
 	}
 
 	private final RepositorioEquipo equipo;
@@ -142,8 +142,8 @@ public class ServicioEquipo {
 					equipo.cerrar(i.id(), "VENCIDA");
 				});
 			hayLugar(a.negocioId(), personas.size(), null);
-			String token = TokenInvitacion.nuevo();
-			equipo.invitar(a.negocioId(), destino, rol, TokenInvitacion.huella(token), vence(), a.usuarioId());
+			TokenInvitacion token = TokenInvitacion.nuevo();
+			equipo.invitar(a.negocioId(), destino, rol, token.huella(), vence(), a.usuarioId());
 			return new Envio(destino, a.usuarioId(), rol, n.nombre(), token);
 		});
 	}
@@ -155,8 +155,8 @@ public class ServicioEquipo {
 			DatosDelNegocio n = bloquear(a);
 			Invitacion i = buscar(a, invitacion);
 			hayLugar(a.negocioId(), equipo.personas(a.negocioId()).size(), invitacion);
-			String token = TokenInvitacion.nuevo();
-			equipo.renovar(invitacion, TokenInvitacion.huella(token), vence());
+			TokenInvitacion token = TokenInvitacion.nuevo();
+			equipo.renovar(invitacion, token.huella(), vence());
 			return new Envio(i.email(), a.usuarioId(), i.rol(), n.nombre(), token);
 		});
 	}
@@ -285,7 +285,7 @@ public class ServicioEquipo {
 	}
 
 	private Invitacion disponible(String token) {
-		return equipo.porHuella(TokenInvitacion.huella(token))
+		return equipo.porHuella(new TokenInvitacion(token).huella())
 			.filter(this::vigente)
 			.orElseThrow(() -> new ErrorDeNegocio(404, NO_DISPONIBLE));
 	}
@@ -333,7 +333,7 @@ public class ServicioEquipo {
 		CorreoInvitacion c = CorreoInvitacion.de(invita, e.negocio(), e.rol(), web, e.token());
 		try {
 			correo.enviar(new Correo(e.email(), e.email(), c.asunto(), c.html(), c.texto(),
-					"invitacion-" + TokenInvitacion.huella(e.token())));
+					"invitacion-" + e.token().huella()));
 			return true;
 		}
 		catch (CorreoNoEnviado f) {

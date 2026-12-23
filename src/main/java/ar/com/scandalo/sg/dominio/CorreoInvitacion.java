@@ -18,8 +18,8 @@ public record CorreoInvitacion(String asunto, String html, String texto) {
 
 	private static final String PIE = "Si no conocés a esta persona, ignorá este correo.";
 
-	public static CorreoInvitacion de(String invita, String negocio, Rol rol, String web, String token) {
-		String enlace = web + "/invitacion#" + token;
+	public static CorreoInvitacion de(String invita, String negocio, Rol rol, String web, TokenInvitacion token) {
+		String enlace = token.enlace(web);
 		String asunto = "Te invitaron a " + negocio + " en Scandalo";
 		return new CorreoInvitacion(asunto,
 				PlantillaCorreo.html(web, "Hola:", asunto,
