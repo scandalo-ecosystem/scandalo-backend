@@ -111,15 +111,19 @@ public class ServicioPlatos {
 	@Transactional(readOnly = true)
 	public Pagina listar(NegocioActivo negocio, Consulta c) {
 		negocio.exigirRol(Rol.ENCARGADO);
-		if (c.pagina() < 1 || c.tamano() < 1 || c.tamano() > TAMANO_MAXIMO) {
-			throw invalido("pagina");
-		}
-		Filtro filtro = new Filtro(limpiar(c.buscar()),
-				vacio(c.categoria()) ? null : valor(CategoriaPlato.class, c.categoria(), "categoria"), c.activo(),
-				vacio(c.orden()) ? Orden.NOMBRE : valor(Orden.class, c.orden().toUpperCase(Locale.ROOT), "orden"));
+		Filtro filtro = filtro(c);
 		return new Pagina(
 				platos.listar(negocio.negocioId(), filtro, c.tamano(), (c.pagina() - 1L) * c.tamano()),
 				platos.contar(negocio.negocioId(), filtro));
+	}
+
+	static Filtro filtro(Consulta c) {
+		if (c.pagina() < 1 || c.tamano() < 1 || c.tamano() > TAMANO_MAXIMO) {
+			throw invalido("pagina");
+		}
+		return new Filtro(limpiar(c.buscar()),
+				vacio(c.categoria()) ? null : valor(CategoriaPlato.class, c.categoria(), "categoria"), c.activo(),
+				vacio(c.orden()) ? Orden.NOMBRE : valor(Orden.class, c.orden().toUpperCase(Locale.ROOT), "orden"));
 	}
 
 	/** Platos activos con menor y mayor margen. Si son pocos se reparten, sin repetir ninguno. */

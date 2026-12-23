@@ -18,8 +18,11 @@ public record ItemReceta(InsumoUsado insumo, BigDecimal cantidad, Unidad unidad,
 
 	/** Lo que queda después de limpiar o cocinar, en la unidad de la receta. */
 	public BigDecimal cantidadNeta() {
-		return cantidad == null ? null
-				: cantidad.multiply(BigDecimal.ONE.subtract(merma.movePointLeft(2))).setScale(3, RoundingMode.HALF_UP);
+		return cantidad == null ? null : neta(cantidad, merma);
+	}
+
+	static BigDecimal neta(BigDecimal cantidad, BigDecimal merma) {
+		return cantidad.multiply(BigDecimal.ONE.subtract(merma.movePointLeft(2))).setScale(3, RoundingMode.HALF_UP);
 	}
 
 	BigDecimal costoExacto() {

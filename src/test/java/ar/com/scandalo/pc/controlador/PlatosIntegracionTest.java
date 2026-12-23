@@ -57,7 +57,7 @@ import ar.com.scandalo.sg.repositorio.RepositorioNegocios;
 import ar.com.scandalo.sg.repositorio.RepositorioNegocios.NuevoNegocio;
 import ar.com.scandalo.sg.repositorio.RepositorioUsuarios;
 
-/** Platos de punta a punta, con PostgreSQL y Storage simulado (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5, CP-07, CP-08, CP-12). */
+/** Platos de punta a punta, con PostgreSQL y Storage simulado (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5, PC-7, CP-07, CP-08, CP-11, CP-12). */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -319,11 +319,64 @@ class PlatosIntegracionTest {
 	}
 
 	@Test
-	void cp11ElCocineroTodaviaNoEntra() {
+	void cp11ElCocineroVeLaRecetaSinCostosNiPrecios() {
+		UUID sal = insumo("Sal", Unidad.KG, "100");
+		UUID papas = insumo("Papas", Unidad.KG, "1000");
+		UUID carne = insumo("Áspic de carne", Unidad.KG, "8400");
+		UUID id = creado(plato("Milanesa", "\"margenObjetivo\": 65,", item(sal, "2", "G", "0"),
+				item(papas, "0.250", "KG", "20"), item(carne, "0.200", "KG", "0")));
+		cambiarPrecio(id, "12500");
+		jdbc.sql("update public.platos set ruta_foto = 'm.jpg' where id = :id").param("id", id).update();
+		rol("COCINERO");
+
+		// Estricto: un campo de más, aunque sea nulo, también falla.
+		assertThat(ver("/" + id)).hasStatusOk().bodyJson().isStrictlyEqualTo("""
+				{"id": "%s", "nombre": "Milanesa", "categoria": "PRINCIPALES", "foto": "https://fotos/m.jpg",
+				 "porciones": 1, "items": [
+				   {"nombre": "Áspic de carne", "cantidad": 0.200, "unidad": "KG", "limpia": null},
+				   {"nombre": "Papas", "cantidad": 0.250, "unidad": "KG", "limpia": 0.200},
+				   {"nombre": "Sal", "cantidad": 2.000, "unidad": "G", "limpia": null}]}""".formatted(id));
+		assertThat(ver("")).hasStatusOk().bodyJson().isStrictlyEqualTo("""
+				{"total": 1, "platos": [{"id": "%s", "nombre": "Milanesa", "categoria": "PRINCIPALES",
+				  "foto": "https://fotos/m.jpg", "conReceta": true}]}""".formatted(id));
+	}
+
+	@Test
+	void cp11ElCocineroSoloVeLosPlatosActivosYNoLosOrdenaPorMargen() {
+		creado(plato("Sopa", ""));
+		creado(plato("Flan", ""));
+		UUID retirado = creado(plato("Guiso", "\"activo\": false,"));
+		rol("COCINERO");
+
+		assertThat(ver("")).bodyJson().extractingPath("$.platos[*].nombre").isEqualTo(List.of("Flan", "Sopa"));
+		assertThat(ver("")).bodyJson().extractingPath("$.platos[*].conReceta").isEqualTo(List.of(false, false));
+		assertThat(ver("?activo=false")).bodyJson().extractingPath("$.total").isEqualTo(2);
+		assertThat(ver("?buscar=FLÁ&categoria=PRINCIPALES")).bodyJson().extractingPath("$.total").isEqualTo(1);
+		assertThat(ver("?categoria=POSTRES")).bodyJson().extractingPath("$.total").isEqualTo(0);
+		assertThat(ver("?tamano=1&pagina=2")).bodyJson()
+			.extractingPath("$.platos[*].nombre")
+			.isEqualTo(List.of("Sopa"));
+		assertThat(ver("/" + retirado)).hasStatus(404);
+		assertThat(ver("?orden=margen_asc")).hasStatus(403);
+		assertThat(ver("/margenes")).hasStatus(403);
+	}
+
+	@Test
+	void cp12ElCocineroNoVeRecetasDeOtroNegocio() {
+		UUID ajeno = creado(plato("Sopa", ""));
+		resto = negocio();
+		rol("COCINERO");
+
+		assertThat(ver("/" + ajeno)).hasStatus(404);
+		assertThat(ver("")).bodyJson().extractingPath("$.total").isEqualTo(0);
+	}
+
+	@Test
+	void cp11ElCocineroNoModificaPlatos() {
 		UUID id = creado(plato("Sopa", ""));
 		rol("COCINERO");
 
-		for (MvcTestResult r : List.of(ver(""), ver("/" + id), crear(plato("Otra", "")),
+		for (MvcTestResult r : List.of(crear(plato("Otra", "")),
 				pedir(HttpMethod.PUT, "/" + id, plato("Sopa", "")), pedir(HttpMethod.DELETE, "/" + id, ""),
 				pedir(HttpMethod.POST, "/" + id + "/duplicar", ""), pedir(HttpMethod.POST, "/calculo", "{}"),
 				pedir(HttpMethod.DELETE, "/" + id + "/foto", ""), foto(id, "\u00FF\u00D8\u00FF", 100))) {

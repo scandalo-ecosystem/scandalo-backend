@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.springframework.http.HttpStatus;
@@ -23,6 +24,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
+import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.pc.dominio.CategoriaPlato;
@@ -30,16 +32,19 @@ import ar.com.scandalo.pc.dominio.Escandallo;
 import ar.com.scandalo.pc.dominio.ItemReceta;
 import ar.com.scandalo.pc.dominio.Margen;
 import ar.com.scandalo.pc.dominio.Plato;
+import ar.com.scandalo.pc.dominio.Receta;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Afectados;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Tarjeta;
+import ar.com.scandalo.pc.repositorio.RepositorioRecetas;
 import ar.com.scandalo.pc.servicio.ServicioFotos;
 import ar.com.scandalo.pc.servicio.ServicioPlatos;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.Consulta;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.DatosCalculo;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.DatosPlato;
 import ar.com.scandalo.pc.servicio.ServicioRecalculo;
+import ar.com.scandalo.pc.servicio.ServicioRecetas;
 
-/** Pantallas Menú y Escandallo (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5). */
+/** Pantallas Menú y Escandallo (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5) y recetas para la cocina (CU-25, PC-7). */
 @RestController
 public class PlatosController {
 
@@ -85,6 +90,21 @@ public class PlatosController {
 			Margen margen, BigDecimal variacion) {
 	}
 
+	/** Lo que recibe el Cocinero: ningún dato de costos, precios ni márgenes (PC-7, CP-11.2). */
+	public record RecetaListada(UUID id, String nombre, CategoriaPlato categoria, String foto, boolean conReceta) {
+	}
+
+	public record PaginaRecetas(List<RecetaListada> platos, int total) {
+	}
+
+	/** {@code limpia} es lo que queda después de la merma; null si el insumo no tiene. */
+	public record ItemDeCocina(String nombre, BigDecimal cantidad, Unidad unidad, BigDecimal limpia) {
+	}
+
+	public record RecetaDeCocina(UUID id, String nombre, CategoriaPlato categoria, String foto, int porciones,
+			List<ItemDeCocina> items) {
+	}
+
 	public record Foto(String foto) {
 	}
 
@@ -94,20 +114,43 @@ public class PlatosController {
 
 	private final ServicioRecalculo recalculo;
 
-	public PlatosController(ServicioPlatos platos, ServicioFotos fotos, ServicioRecalculo recalculo) {
+	private final ServicioRecetas recetas;
+
+	public PlatosController(ServicioPlatos platos, ServicioFotos fotos, ServicioRecalculo recalculo,
+			ServicioRecetas recetas) {
 		this.platos = platos;
+		this.recetas = recetas;
 		this.recalculo = recalculo;
 		this.fotos = fotos;
 	}
 
+	/** {@link PaginaPlatos}, o {@link PaginaRecetas} para el Cocinero. */
 	@GetMapping("/platos")
-	public PaginaPlatos listar(NegocioActivo negocio, @RequestParam(defaultValue = "") String buscar,
+	public Object listar(NegocioActivo negocio, @RequestParam(defaultValue = "") String buscar,
 			@RequestParam(defaultValue = "") String categoria, @RequestParam(required = false) Boolean activo,
 			@RequestParam(defaultValue = "") String orden,
 			@RequestParam(defaultValue = "1") int pagina, @RequestParam(defaultValue = "8") int tamano) {
-		ServicioPlatos.Pagina p = platos.listar(negocio,
-				new Consulta(buscar, categoria, activo, orden, pagina, tamano));
-		Map<String, String> enlaces = enlaces(p.platos());
+		Consulta consulta = new Consulta(buscar, categoria, activo, orden, pagina, tamano);
+		return gestiona(negocio) ? platos(negocio, consulta) : recetas(negocio, consulta);
+	}
+
+	private static boolean gestiona(NegocioActivo negocio) {
+		return negocio.rol().alcanza(Rol.ENCARGADO);
+	}
+
+	private PaginaRecetas recetas(NegocioActivo negocio, Consulta consulta) {
+		ServicioRecetas.Pagina p = recetas.listar(negocio, consulta);
+		Map<String, String> enlaces = enlaces(p.platos(), RepositorioRecetas.Tarjeta::rutaFoto);
+		return new PaginaRecetas(p.platos()
+			.stream()
+			.map(t -> new RecetaListada(t.id(), t.nombre(), t.categoria(), enlace(enlaces, t.rutaFoto()),
+					t.conReceta()))
+			.toList(), p.total());
+	}
+
+	private PaginaPlatos platos(NegocioActivo negocio, Consulta consulta) {
+		ServicioPlatos.Pagina p = platos.listar(negocio, consulta);
+		Map<String, String> enlaces = enlaces(p.platos(), Tarjeta::rutaFoto);
 		return new PaginaPlatos(p.platos()
 			.stream()
 			.map(t -> new PlatoListado(t.id(), t.nombre(), t.categoria(), t.activo(), enlace(enlaces, t.rutaFoto()),
@@ -119,7 +162,7 @@ public class PlatosController {
 	public PanelesDeMargen margenes(NegocioActivo negocio) {
 		ServicioPlatos.Destacados d = platos.destacados(negocio);
 		Map<String, String> enlaces = enlaces(
-				Stream.concat(d.menores().stream(), d.mayores().stream()).toList());
+				Stream.concat(d.menores().stream(), d.mayores().stream()).toList(), Tarjeta::rutaFoto);
 		return new PanelesDeMargen(destacados(d.menores(), enlaces), destacados(d.mayores(), enlaces));
 	}
 
@@ -136,8 +179,22 @@ public class PlatosController {
 		return ver(negocio, id);
 	}
 
+	/** {@link PlatoDetalle}, o {@link RecetaDeCocina} para el Cocinero. */
 	@GetMapping("/platos/{id}")
-	public PlatoDetalle ver(NegocioActivo negocio, @PathVariable UUID id) {
+	public Object abrir(NegocioActivo negocio, @PathVariable UUID id) {
+		return gestiona(negocio) ? ver(negocio, id) : receta(recetas.ver(negocio, id));
+	}
+
+	private RecetaDeCocina receta(Receta r) {
+		return new RecetaDeCocina(r.id(), r.nombre(), r.categoria(),
+				enlace(enlaces(List.of(r), Receta::rutaFoto), r.rutaFoto()), r.porciones(),
+				r.renglones()
+					.stream()
+					.map(i -> new ItemDeCocina(i.insumo(), i.cantidad(), i.unidad(), i.limpia()))
+					.toList());
+	}
+
+	private PlatoDetalle ver(NegocioActivo negocio, UUID id) {
 		Plato plato = platos.ver(negocio, id);
 		return detalle(plato, platos.variacion(negocio, plato));
 	}
@@ -187,7 +244,7 @@ public class PlatosController {
 
 	private PlatoDetalle detalle(Plato p, BigDecimal variacion) {
 		Escandallo e = p.escandallo();
-		Map<String, String> enlaces = fotos.enlaces(p.rutaFoto() == null ? List.of() : List.of(p.rutaFoto()));
+		Map<String, String> enlaces = enlaces(List.of(p), Plato::rutaFoto);
 		return new PlatoDetalle(p.id(), p.nombre(), p.categoria(), p.activo(), enlace(enlaces, p.rutaFoto()),
 				e.porciones(), e.margenObjetivo(), costos(e), p.precioCarta(), p.precioDesde(), p.margen(), variacion);
 	}
@@ -202,8 +259,8 @@ public class PlatosController {
 				i.cantidad(), i.unidad(), i.merma(), i.cantidadNeta(), i.costo(), e.peso(i));
 	}
 
-	private Map<String, String> enlaces(List<Tarjeta> platos) {
-		return fotos.enlaces(platos.stream().map(Tarjeta::rutaFoto).filter(Objects::nonNull).toList());
+	private <T> Map<String, String> enlaces(List<T> platos, Function<T, String> ruta) {
+		return fotos.enlaces(platos.stream().map(ruta).filter(Objects::nonNull).toList());
 	}
 
 	private static List<Destacado> destacados(List<Tarjeta> platos, Map<String, String> enlaces) {
