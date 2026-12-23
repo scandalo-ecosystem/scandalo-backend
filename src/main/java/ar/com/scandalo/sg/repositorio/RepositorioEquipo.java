@@ -39,18 +39,24 @@ public class RepositorioEquipo {
 
 	/**
 	 * Frena los otros cambios del equipo hasta el final de la transacción, para contar lugares y Dueños sin que
-	 * cambien. También toma a los Dueños, que es lo que bloquea la baja de una cuenta.
+	 * cambien. También toma a los Dueños, que es lo que bloquea la baja de una cuenta. Vacío si lo eliminaron.
 	 */
-	public DatosDelNegocio bloquear(UUID negocio) {
-		DatosDelNegocio d = jdbc.sql("select nombre, plan from public.negocios where id = :n for no key update")
+	public Optional<DatosDelNegocio> bloquear(UUID negocio) {
+		Optional<DatosDelNegocio> d = jdbc.sql("select nombre, plan from public.negocios where id = :n for no key update")
 			.param("n", negocio)
 			.query((rs, i) -> new DatosDelNegocio(rs.getString("nombre"), Plan.valueOf(rs.getString("plan"))))
-			.single();
+			.optional();
 		jdbc.sql("select id from public.usuario_negocios where negocio_id = :n and rol = 'DUENO' order by id for update")
 			.param("n", negocio)
 			.query(UUID.class)
 			.list();
 		return d;
+	}
+
+	/** Como {@link #bloquear}, y vacío si a esta altura esa persona ya no es Dueña. */
+	public Optional<DatosDelNegocio> bloquearComoDueno(UUID negocio, UUID usuario) {
+		return bloquear(negocio)
+			.filter(d -> personas(negocio).stream().anyMatch(p -> p.id().equals(usuario) && p.rol() == Rol.DUENO));
 	}
 
 	public DatosDelNegocio negocio(UUID negocio) {

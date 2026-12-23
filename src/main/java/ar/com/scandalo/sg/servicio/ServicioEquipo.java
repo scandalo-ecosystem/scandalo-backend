@@ -214,7 +214,7 @@ public class ServicioEquipo {
 	public UUID aceptar(UUID usuario, String email, String token) {
 		return transaccion.execute(t -> {
 			UUID negocio = disponible(token).negocioId();
-			conPlan(equipo.bloquear(negocio));
+			conPlan(equipo.bloquear(negocio).orElseThrow(() -> new ErrorDeNegocio(404, NO_DISPONIBLE)));
 			// Se vuelve a leer con el negocio tomado: pudieron cancelarla o aceptarla recién.
 			Invitacion i = disponible(token);
 			if (!i.email().equalsIgnoreCase(email)) {
@@ -237,11 +237,12 @@ public class ServicioEquipo {
 		a.exigirPlanAvanzado();
 	}
 
-	/** El rol se vuelve a mirar con el negocio tomado: otro Dueño pudo quitarlo mientras esta solicitud esperaba. */
+	/** El rol y el plan se vuelven a mirar con el negocio tomado: otro Dueño pudo cambiarlos mientras esta solicitud esperaba. */
 	private DatosDelNegocio bloquear(NegocioActivo a) {
-		DatosDelNegocio n = equipo.bloquear(a.negocioId());
-		if (equipo.personas(a.negocioId()).stream().noneMatch(p -> p.id().equals(a.usuarioId()) && p.rol() == Rol.DUENO)) {
-			throw new ErrorDeNegocio(403, NegocioActivo.ROL_INSUFICIENTE);
+		DatosDelNegocio n = equipo.bloquearComoDueno(a.negocioId(), a.usuarioId())
+			.orElseThrow(() -> new ErrorDeNegocio(403, NegocioActivo.ROL_INSUFICIENTE));
+		if (n.plan() != Plan.AVANZADO) {
+			throw new ErrorDeNegocio(403, NegocioActivo.PLAN_AVANZADO);
 		}
 		return n;
 	}

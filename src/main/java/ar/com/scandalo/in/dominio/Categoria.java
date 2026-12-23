@@ -59,6 +59,11 @@ public final class Categoria {
 	private Categoria() {
 	}
 
+	/** El que ve el usuario; el de una categoría propia es ella misma. */
+	public static String nombre(String categoria) {
+		return BASE.getOrDefault(categoria, categoria);
+	}
+
 	public static boolean esDeBase(String categoria) {
 		return BASE.containsKey(categoria);
 	}

@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import ar.com.scandalo.comun.dominio.Rol;
-import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.sg.servicio.ServicioEquipo;
 import ar.com.scandalo.sg.servicio.ServicioEquipo.Equipo;
@@ -58,45 +57,45 @@ public class EquipoController {
 
 	@GetMapping("/negocios/{id}/usuarios")
 	public Equipo ver(NegocioActivo activo, @PathVariable UUID id) {
-		return equipo.ver(mismo(activo, id));
+		return equipo.ver(activo.exigirMismo(id));
 	}
 
 	@PutMapping("/negocios/{id}/usuarios/{usuario}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void cambiarRol(NegocioActivo activo, @PathVariable UUID id, @PathVariable UUID usuario,
 			@Valid @RequestBody SolicitudRol s) {
-		equipo.cambiarRol(mismo(activo, id), usuario, s.rol());
+		equipo.cambiarRol(activo.exigirMismo(id), usuario, s.rol());
 	}
 
 	@DeleteMapping("/negocios/{id}/usuarios/{usuario}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void quitar(NegocioActivo activo, @PathVariable UUID id, @PathVariable UUID usuario) {
-		equipo.quitar(mismo(activo, id), usuario);
+		equipo.quitar(activo.exigirMismo(id), usuario);
 	}
 
 	@PostMapping("/negocios/{id}/invitaciones")
 	@ResponseStatus(HttpStatus.CREATED)
 	public RespuestaEnvio invitar(NegocioActivo activo, @PathVariable UUID id,
 			@Valid @RequestBody SolicitudInvitacion s) {
-		return new RespuestaEnvio(equipo.invitar(mismo(activo, id), s.email(), s.rol()));
+		return new RespuestaEnvio(equipo.invitar(activo.exigirMismo(id), s.email(), s.rol()));
 	}
 
 	@PostMapping("/negocios/{id}/invitaciones/{invitacion}/reenviar")
 	public RespuestaEnvio reenviar(NegocioActivo activo, @PathVariable UUID id, @PathVariable UUID invitacion) {
-		return new RespuestaEnvio(equipo.reenviar(mismo(activo, id), invitacion));
+		return new RespuestaEnvio(equipo.reenviar(activo.exigirMismo(id), invitacion));
 	}
 
 	@PutMapping("/negocios/{id}/invitaciones/{invitacion}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void cambiarRolOfrecido(NegocioActivo activo, @PathVariable UUID id, @PathVariable UUID invitacion,
 			@Valid @RequestBody SolicitudRol s) {
-		equipo.cambiarRolOfrecido(mismo(activo, id), invitacion, s.rol());
+		equipo.cambiarRolOfrecido(activo.exigirMismo(id), invitacion, s.rol());
 	}
 
 	@DeleteMapping("/negocios/{id}/invitaciones/{invitacion}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void cancelar(NegocioActivo activo, @PathVariable UUID id, @PathVariable UUID invitacion) {
-		equipo.cancelar(mismo(activo, id), invitacion);
+		equipo.cancelar(activo.exigirMismo(id), invitacion);
 	}
 
 	/** Pública: quien abre el enlace todavía no ingresó. */
@@ -110,14 +109,6 @@ public class EquipoController {
 		String email = jwt.getClaimAsString("email");
 		UUID usuario = usuarios.actual(UUID.fromString(jwt.getSubject()), email, jwt.getClaimAsMap("user_metadata")).id();
 		return new RespuestaAceptada(equipo.aceptar(usuario, email, s.token()));
-	}
-
-	/** El negocio de la ruta tiene que ser el activo, que ya se validó; otro no existe (CP-12). */
-	private static NegocioActivo mismo(NegocioActivo activo, UUID id) {
-		if (!activo.negocioId().equals(id)) {
-			throw new ErrorDeNegocio(404, "No existe.");
-		}
-		return activo;
 	}
 
 }
