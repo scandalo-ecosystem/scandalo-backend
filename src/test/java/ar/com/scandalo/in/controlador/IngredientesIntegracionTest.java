@@ -423,7 +423,7 @@ class IngredientesIntegracionTest {
 			.query(String.class)
 			.list()).singleElement()
 			.asString()
-			.contains("5,00", "60,00");
+			.contains("Pasó de $ 5 a $ 60 por ");
 	}
 
 }
