@@ -4,6 +4,7 @@ import static ar.com.scandalo.in.repositorio.RepositorioIngredientes.ORDEN_DE_BL
 
 import java.math.BigDecimal;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -131,10 +132,17 @@ public class ServicioCostos {
 					.toList());
 	}
 
-	/** Un solo aviso por operación, con todos los insumos ya bloqueados y cambiados. */
+	/**
+	 * Un solo aviso por operación, con todos los insumos ya bloqueados y cambiados. Si un insumo cambió varias
+	 * veces, cuenta del primer precio al último.
+	 */
 	private void avisar(UUID negocioId, Motivo motivo, UUID comprobanteId, List<Cambio> cambios) {
-		if (!cambios.isEmpty()) {
-			eventos.publishEvent(new CostosCambiados(negocioId, motivo, comprobanteId, cambios));
+		Map<UUID, Cambio> porInsumo = new LinkedHashMap<>();
+		cambios.forEach(c -> porInsumo.merge(c.insumoId(), c,
+				(uno, otro) -> new Cambio(uno.insumoId(), uno.nombre(), uno.unidad(), uno.anterior(), otro.nuevo())));
+		List<Cambio> netos = porInsumo.values().stream().filter(c -> !mismo(c.anterior(), c.nuevo())).toList();
+		if (!netos.isEmpty()) {
+			eventos.publishEvent(new CostosCambiados(negocioId, motivo, comprobanteId, netos));
 		}
 	}
 
