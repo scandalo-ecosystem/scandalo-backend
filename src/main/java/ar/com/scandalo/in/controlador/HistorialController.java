@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import ar.com.scandalo.comun.negocio.NegocioActivo;
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.PuntoPrecio;
 import ar.com.scandalo.in.dominio.ResumenVariaciones;
@@ -26,11 +25,11 @@ public class HistorialController {
 			String proveedor) {
 	}
 
-	public record RespuestaHistorial(String nombre, Categoria categoria, Unidad unidad, BigDecimal precio,
+	public record RespuestaHistorial(String nombre, String categoria, Unidad unidad, BigDecimal precio,
 			List<Renglon> renglones, int total, List<PuntoPrecio> puntos) {
 	}
 
-	public record Aumento(UUID id, String nombre, Categoria categoria, BigDecimal variacion) {
+	public record Aumento(UUID id, String nombre, String categoria, BigDecimal variacion) {
 	}
 
 	public record RespuestaResumen(ResumenVariaciones variaciones, List<Aumento> mayores) {

@@ -15,7 +15,6 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Comparacion;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.PuntoPrecio;
@@ -114,7 +113,7 @@ public class RepositorioHistorial {
 	}
 
 	/** Precio actual de cada insumo contra el que regía en {@code desde} o, si no había, el primero posterior. */
-	public List<Comparacion> comparaciones(UUID negocioId, String buscar, Categoria categoria, Instant desde) {
+	public List<Comparacion> comparaciones(UUID negocioId, String buscar, String categoria, Instant desde) {
 		return jdbc
 			.sql("""
 					select i.id, i.nombre, i.categoria, coalesce(antes.precio, primero.precio) as referencia,
@@ -133,10 +132,10 @@ public class RepositorioHistorial {
 					+ RepositorioIngredientes.FILTRO)
 			.param("negocio", negocioId)
 			.param("buscar", buscar)
-			.param("categoria", categoria == null ? null : categoria.name())
+			.param("categoria", categoria)
 			.param("desde", desde.atOffset(ZoneOffset.UTC))
 			.query((rs, i) -> new Comparacion(rs.getObject("id", UUID.class), rs.getString("nombre"),
-					Categoria.valueOf(rs.getString("categoria")), rs.getBigDecimal("referencia"),
+					rs.getString("categoria"), rs.getBigDecimal("referencia"),
 					rs.getBigDecimal("actual")))
 			.list();
 	}

@@ -133,7 +133,7 @@ class EsquemaIntegracionTest {
 	@Test
 	void rechazaValoresFueraDeLasEnumeraciones() {
 		UUID negocio = negocio();
-		rechaza("insert into ingredientes (negocio_id, nombre, categoria, unidad_medida) values (?, 'Perejil', 'HIERBAS', 'KG')",
+		rechaza("insert into ingredientes (negocio_id, nombre, categoria, unidad_medida) values (?, 'Perejil', ' ', 'KG')",
 				negocio);
 		rechaza("insert into ingredientes (negocio_id, nombre, unidad_medida) values (?, 'Perejil', 'ATADO')", negocio);
 		rechaza("insert into platos (negocio_id, nombre, categoria, rendimiento_porciones, margen_objetivo_pct) "

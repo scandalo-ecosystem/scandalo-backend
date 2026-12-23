@@ -85,7 +85,9 @@ public class ServicioConsulta {
 	public GastoDelMes gasto(NegocioActivo negocio) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		LocalDate mes = LocalDate.now(reloj.withZone(ZONA)).withDayOfMonth(1);
-		return GastoDelMes.de(consulta.gastos(negocio.negocioId(), mes, mes.plusMonths(1)));
+		LocalDate siguiente = mes.plusMonths(1);
+		return GastoDelMes.de(consulta.facturado(negocio.negocioId(), mes, siguiente),
+				consulta.gastos(negocio.negocioId(), mes, siguiente));
 	}
 
 	@Transactional(readOnly = true)

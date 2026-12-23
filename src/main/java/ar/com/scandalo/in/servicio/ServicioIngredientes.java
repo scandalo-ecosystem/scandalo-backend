@@ -43,6 +43,8 @@ public class ServicioIngredientes {
 
 	public static final String CON_COMPRAS = "No se puede eliminar porque tiene compras registradas.";
 
+	public static final String CATEGORIA_LARGA = "El nombre de la categoría puede tener hasta 40 caracteres.";
+
 	public static final int TAMANO_MAXIMO = 200;
 
 	/** Datos del formulario tal como llegan de la web. */
@@ -86,7 +88,7 @@ public class ServicioIngredientes {
 		if (!vacio(c.orden()) && !POR_AUMENTO.equals(c.orden())) {
 			throw invalido("orden");
 		}
-		Categoria categoria = vacio(c.categoria()) ? null : valor(Categoria.class, c.categoria(), "categoria");
+		String categoria = vacio(c.categoria()) ? null : c.categoria();
 		String buscar = limpiar(c.buscar());
 		long desde = (c.pagina() - 1L) * c.tamano();
 		if (vacio(c.orden())) {
@@ -115,11 +117,21 @@ public class ServicioIngredientes {
 			.toList();
 	}
 
+	/** Las que creó el negocio y tienen algún insumo, por orden alfabético; sirven a cualquier rol. */
+	@Transactional(readOnly = true)
+	public List<String> categoriasPropias(NegocioActivo negocio) {
+		return ingredientes.categorias(negocio.negocioId())
+			.stream()
+			.filter(c -> !Categoria.esDeBase(c))
+			.sorted(String.CASE_INSENSITIVE_ORDER)
+			.toList();
+	}
+
 	/** Alta; el precio, si viene, es el primer renglón del historial. */
 	@Transactional
 	public UUID crear(NegocioActivo negocio, DatosIngrediente d) {
 		exigirPermisos(negocio, d);
-		DatosGuardados datos = validar(d);
+		DatosGuardados datos = validar(negocio, d);
 		BigDecimal precio = d.precio() == null ? null : ServicioCostos.validar(d.precio());
 		exigirNombreLibre(negocio, datos.nombre(), null);
 		UUID id = guardar(() -> ingredientes.insertar(negocio.negocioId(), datos));
@@ -132,7 +144,7 @@ public class ServicioIngredientes {
 	@Transactional
 	public void modificar(NegocioActivo negocio, UUID id, DatosIngrediente d) {
 		exigirPermisos(negocio, d);
-		DatosGuardados datos = validar(d);
+		DatosGuardados datos = validar(negocio, d);
 		Ingrediente actual = ingredientes.bloquear(negocio.negocioId(), id)
 			.orElseThrow(ServicioIngredientes::noExiste);
 		// Un insumo con precio no vuelve a quedar sin precio.
@@ -213,7 +225,7 @@ public class ServicioIngredientes {
 		return new ErrorDeNegocio(409, NOMBRE_REPETIDO, List.of("nombre"));
 	}
 
-	private static DatosGuardados validar(DatosIngrediente d) {
+	private DatosGuardados validar(NegocioActivo negocio, DatosIngrediente d) {
 		String nombre = limpiar(d.nombre());
 		if (nombre.isEmpty()) {
 			throw new ErrorDeNegocio(400, FALTA_NOMBRE, List.of("nombre"));
@@ -225,14 +237,27 @@ public class ServicioIngredientes {
 			throw new ErrorDeNegocio(400, FALTA_UNIDAD, List.of("unidad"));
 		}
 		Unidad unidad = valor(Unidad.class, d.unidad(), "unidad");
-		Categoria categoria = vacio(d.categoria()) ? Categoria.OTROS
-				: valor(Categoria.class, d.categoria(), "categoria");
+		String categoria = categoria(negocio, d.categoria());
 		BigDecimal minimo = stock(d.stockMinimo(), "stockMinimo");
 		BigDecimal deseado = stock(d.stockDeseado(), "stockDeseado");
 		if (minimo != null && deseado != null && deseado.compareTo(minimo) < 0) {
 			throw new ErrorDeNegocio(400, STOCK_INVALIDO, List.of("stockDeseado"));
 		}
 		return new DatosGuardados(nombre, categoria, unidad, minimo, deseado);
+	}
+
+	/** Reusa la que ya existe; si no hay, es una categoría propia nueva con ese nombre. */
+	private String categoria(NegocioActivo negocio, String texto) {
+		String nombre = limpiar(texto);
+		if (nombre.isEmpty()) {
+			return Categoria.OTROS;
+		}
+		return Categoria.existente(nombre, categoriasPropias(negocio)).orElseGet(() -> {
+			if (nombre.length() > Categoria.LARGO_MAXIMO) {
+				throw new ErrorDeNegocio(400, CATEGORIA_LARGA, List.of("categoria"));
+			}
+			return nombre;
+		});
 	}
 
 	private static BigDecimal stock(BigDecimal valor, String campo) {
