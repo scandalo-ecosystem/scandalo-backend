@@ -14,13 +14,25 @@ public final class PlantillaCorreo {
 	 */
 	public static String html(String web, String saludo, String titulo, String contenido, String boton, String enlace,
 			String pie) {
-		return HTML.formatted(seguro(titulo), seguro(web), seguro(saludo), seguro(titulo), contenido, seguro(enlace),
-				seguro(boton), pie);
+		return html(web, saludo, titulo, contenido + BOTON.formatted(seguro(enlace), seguro(boton)), pie);
+	}
+
+	/** Sin botón, para quien no tiene cuenta en Scandalo. */
+	public static String html(String web, String saludo, String titulo, String contenido, String pie) {
+		return HTML.formatted(seguro(titulo), seguro(web), seguro(saludo), seguro(titulo), contenido, pie);
 	}
 
 	public static String seguro(String texto) {
 		return HtmlUtils.htmlEscape(texto, "UTF-8");
 	}
+
+	private static final String BOTON = """
+
+			<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="margin:28px 0 0"><tr>
+			<td align="center" style="background:#c74a00;border-radius:10px">
+			<a href="%s" style="display:block;padding:15px 20px;font-size:16px;font-weight:bold;\
+			color:#ffffff;text-decoration:none">%s</a></td>
+			</tr></table>""";
 
 	private static final String HTML = """
 			<!DOCTYPE html>
@@ -42,11 +54,6 @@ public final class PlantillaCorreo {
 			<p style="margin:0 0 6px;font-size:15px;color:#5f5a5f">%s</p>
 			<h1 style="margin:0;font-size:24px;line-height:30px;color:#023341">%s</h1>
 			%s
-			<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="margin:28px 0 0"><tr>
-			<td align="center" style="background:#c74a00;border-radius:10px">
-			<a href="%s" style="display:block;padding:15px 20px;font-size:16px;font-weight:bold;\
-			color:#ffffff;text-decoration:none">%s</a></td>
-			</tr></table>
 			</td></tr>
 			<tr><td align="center" style="padding:18px 28px;background:#faf9f8;border-top:1px solid #ebe7e4;\
 			font-size:13px;line-height:19px;color:#5f5a5f">

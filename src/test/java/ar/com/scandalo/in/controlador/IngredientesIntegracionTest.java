@@ -199,7 +199,7 @@ class IngredientesIntegracionTest {
 		UUID conPrecio = insumo("Harina", "DESPENSA", "980");
 		UUID enReceta = insumo("Orégano", "DESPENSA", "null");
 		plato("Pizza", enReceta);
-		String fija = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta.";
+		String fija = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta o en un pedido.";
 
 		assertThat(editar(libre, "{\"nombre\": \"Sal\", \"unidad\": \"G\"}")).hasStatus(204);
 		esError(editar(conPrecio, "{\"nombre\": \"Harina\", \"unidad\": \"UNIDAD\", \"precio\": 980}"), 409, fija);

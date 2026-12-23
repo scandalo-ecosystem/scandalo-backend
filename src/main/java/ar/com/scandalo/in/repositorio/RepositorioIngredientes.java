@@ -42,7 +42,8 @@ public class RepositorioIngredientes {
 			        where h.ingrediente_id = i.id and not h.anulado) as actualizado,
 			       (i.costo_unitario_actual > 0
 			        or exists (select 1 from public.historial_precios h where h.ingrediente_id = i.id)
-			        or exists (select 1 from public.plato_items p where p.ingrediente_id = i.id)) as unidad_fija,
+			        or exists (select 1 from public.plato_items p where p.ingrediente_id = i.id)
+			        or exists (select 1 from public.pedido_items p where p.ingrediente_id = i.id)) as unidad_fija,
 			       i.stock_actual,
 			       (select max(m.fecha) from public.movimientos_stock m
 			        where m.negocio_id = i.negocio_id and m.ingrediente_id = i.id) as movido
@@ -285,6 +286,17 @@ public class RepositorioIngredientes {
 				select exists (select 1 from public.comprobante_items ci
 				join public.comprobantes c on c.id = ci.comprobante_id
 				where c.negocio_id = :negocio and ci.ingrediente_id = :id)""")
+			.param("negocio", negocioId)
+			.param("id", id)
+			.query(Boolean.class)
+			.single();
+	}
+
+	/** Si está en algún pedido, aunque sea un borrador. */
+	public boolean tienePedidos(UUID negocioId, UUID id) {
+		return jdbc.sql("""
+				select exists (select 1 from public.pedido_items i join public.pedidos_proveedor p on p.id = i.pedido_id
+				where p.negocio_id = :negocio and i.ingrediente_id = :id)""")
 			.param("negocio", negocioId)
 			.param("id", id)
 			.query(Boolean.class)

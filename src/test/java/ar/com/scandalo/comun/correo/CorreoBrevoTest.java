@@ -58,6 +58,23 @@ class CorreoBrevoTest {
 	}
 
 	@Test
+	void respondenAQuienLoMando() {
+		servidor.expect(requestTo(CorreoBrevo.URL))
+			.andExpect(content().json("{\"replyTo\": {\"email\": \"ana@resto.com\"}}"))
+			.andRespond(withStatus(HttpStatus.CREATED));
+		brevo.enviar(new Correo("sur@ejemplo.com", "Sur", "Pedido", "h", "t", "k2", "ana@resto.com"));
+		servidor.verify();
+	}
+
+	@Test
+	void unaRepeticionYaHabiaSalido() {
+		servidor.expect(requestTo(CorreoBrevo.URL))
+			.andRespond(withStatus(HttpStatus.BAD_REQUEST).body("{\"code\": \"duplicate_parameter\"}"));
+		brevo.enviar(CORREO);
+		servidor.verify();
+	}
+
+	@Test
 	void siNoContestaFallaParaTodos() {
 		servidor.expect(requestTo(CorreoBrevo.URL)).andRespond(withException(new IOException("x")));
 		assertThatExceptionOfType(CorreoNoEnviado.class).isThrownBy(() -> brevo.enviar(CORREO))

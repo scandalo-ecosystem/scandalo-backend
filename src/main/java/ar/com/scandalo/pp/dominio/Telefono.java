@@ -53,6 +53,11 @@ public final class Telefono {
 				+ numeros.substring(LARGO - 4));
 	}
 
+	/** Solo números y con el 9 de los celulares argentinos, como lo pide wa.me: «5491155551234». */
+	public static String paraWhatsApp(String guardado) {
+		return guardado.replaceAll("\\D", "").replaceFirst("^54", "549");
+	}
+
 	/** 2 para el 11; si no, los 3 o 4 números que se escribieron separados. 0 si no se sabe. */
 	private static int largoDelArea(String resto, String numeros) {
 		if (numeros.startsWith("11")) {

@@ -39,13 +39,15 @@ public class ServicioIngredientes {
 
 	public static final String NOMBRE_REPETIDO = "Ya tenés un insumo con ese nombre.";
 
-	public static final String UNIDAD_FIJA = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta.";
+	public static final String UNIDAD_FIJA = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta o en un pedido.";
 
 	public static final String UNIDAD_CON_STOCK = "No se puede cambiar la unidad porque el insumo ya tiene stock registrado.";
 
 	public static final String STOCK_INVALIDO = "El stock deseado no puede ser menor que el mínimo.";
 
 	public static final String CON_COMPRAS = "No se puede eliminar porque tiene compras registradas.";
+
+	public static final String CON_PEDIDOS = "No se puede eliminar porque está en un pedido a un proveedor.";
 
 	public static final String CATEGORIA_LARGA = "El nombre de la categoría puede tener hasta 40 caracteres.";
 
@@ -198,8 +200,8 @@ public class ServicioIngredientes {
 	}
 
 	/**
-	 * Elimina un insumo sin recetas ni compras, junto con sus ajustes manuales.
-	 * @throws ErrorDeNegocio 409 está en algún plato o tiene compras
+	 * Elimina un insumo sin recetas, compras ni pedidos, junto con sus ajustes manuales.
+	 * @throws ErrorDeNegocio 409 está en algún plato o en un pedido, o tiene compras
 	 */
 	@Transactional
 	public void eliminar(NegocioActivo negocio, UUID id) {
@@ -212,6 +214,9 @@ public class ServicioIngredientes {
 		}
 		if (ingredientes.tieneCompras(negocio.negocioId(), id)) {
 			throw new ErrorDeNegocio(409, CON_COMPRAS);
+		}
+		if (ingredientes.tienePedidos(negocio.negocioId(), id)) {
+			throw new ErrorDeNegocio(409, CON_PEDIDOS);
 		}
 		ingredientes.eliminar(negocio.negocioId(), id);
 		eventos.publishEvent(new InsumoEliminado(negocio.negocioId(), id));
