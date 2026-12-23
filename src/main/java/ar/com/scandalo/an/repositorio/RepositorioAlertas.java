@@ -53,6 +53,17 @@ public class RepositorioAlertas {
 			.single();
 	}
 
+	public void configurar(UUID negocioId, Configuracion c) {
+		jdbc.sql("""
+				update public.negocios set umbral_aumento_pct = :umbral, alerta_precio = :precio, alerta_margen = :margen
+				where id = :negocio""")
+			.param("negocio", negocioId)
+			.param("umbral", c.umbral())
+			.param("precio", c.precio())
+			.param("margen", c.margen())
+			.update();
+	}
+
 	/** Cuántos platos usan cada insumo; los que no usa ninguno no figuran. */
 	public Map<UUID, Integer> platosPorInsumo(UUID negocioId, Collection<UUID> insumos) {
 		return jdbc.sql("""

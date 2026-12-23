@@ -12,6 +12,8 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -296,6 +298,71 @@ class AlertasIntegracionTest {
 		assertThat(alertas()).isEmpty();
 		assertThat(ajustar(queso, "16800")).hasStatus(204);
 		assertThat(alertas()).containsExactly("AUMENTO_PRECIO WARNING f f Queso mozzarella aumentó 20,0%");
+	}
+
+	private MvcTestResult configurar(String umbral, boolean precio, boolean margen) {
+		return pedir(HttpMethod.PUT, "/alertas/configuracion",
+				"{\"umbral\": %s, \"precio\": %s, \"margen\": %s}".formatted(umbral, precio, margen));
+	}
+
+	@Test
+	void an4ElUmbralNuevoRigeDesdeElProximoCambio() {
+		assertThat(ver("/configuracion")).bodyJson()
+			.isLenientlyEqualTo("{\"umbral\": 5, \"precio\": true, \"margen\": true}");
+		assertThat(configurar("10", true, false)).hasStatus(204);
+		assertThat(ver("/configuracion")).bodyJson()
+			.isLenientlyEqualTo("{\"umbral\": 10, \"precio\": true, \"margen\": false}");
+
+		UUID sal = insumo(resto, "Sal", "10000");
+		ajustar(sal, "10999");
+		assertThat(alertas()).isEmpty();
+		ajustar(insumo(resto, "Ajo", "100"), "110");
+		ajustar(insumo(resto, "Miel", "100"), "130");
+		assertThat(alertas()).containsExactlyInAnyOrder("AUMENTO_PRECIO WARNING f f Ajo aumentó 10,0%",
+				"AUMENTO_PRECIO CRITICAL f f Miel aumentó 30,0%");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "0", "0.99", "100.01", "5.555", "null", "-5" })
+	void an4UmbralInvalido(String umbral) {
+		assertThat(configurar(umbral, false, false)).hasStatus(400)
+			.bodyJson()
+			.extractingPath("$.mensaje")
+			.isEqualTo("Ingresá un porcentaje entre 1 y 100, con hasta 2 decimales.");
+		assertThat(ver("/configuracion")).bodyJson().isLenientlyEqualTo("{\"umbral\": 5, \"precio\": true}");
+	}
+
+	@Test
+	void an4ApagarYPrenderNoTocaLoAnterior() {
+		precioDeCarta(pizza, "8000");
+		assertThat(configurar("5", true, false)).hasStatus(204);
+		assertThat(alertas()).hasSize(1);
+		// Se corrige: la abierta se cierra aunque el aviso esté apagado, y no se crea otra.
+		precioDeCarta(pizza, "20000");
+		assertThat(alertas()).singleElement().asString().startsWith("MARGEN_EN_RIESGO WARNING t t");
+		precioDeCarta(pizza, "7900");
+		assertThat(alertas()).hasSize(1);
+
+		assertThat(configurar("5", true, true)).hasStatus(204);
+		assertThat(alertas()).hasSize(1);
+		precioDeCarta(pizza, "7800");
+		assertThat(alertas()).hasSize(2);
+	}
+
+	@Test
+	void an4SoloElDuenoYSoloSuNegocio() {
+		assertThat(pedir(HttpMethod.PUT, "/alertas/configuracion", "{\"umbral\": 5}")).hasStatus(400);
+		UUID otro = negocio();
+		assertThat(configurar("20", false, false)).hasStatus(204);
+		assertThat(jdbc.sql("select umbral_aumento_pct || ' ' || alerta_precio from public.negocios where id = :n")
+			.param("n", otro)
+			.query(String.class)
+			.single()).isEqualTo("5.00 true");
+		for (String rol : List.of("ENCARGADO", "COCINERO")) {
+			rol(rol);
+			assertThat(ver("/configuracion")).hasStatus(403);
+			assertThat(configurar("5", true, true)).hasStatus(403);
+		}
 	}
 
 	@Test
