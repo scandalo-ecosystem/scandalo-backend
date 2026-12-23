@@ -25,6 +25,7 @@ import ar.com.scandalo.id.repositorio.RepositorioConsulta.ProveedorConComprobant
 import ar.com.scandalo.id.servicio.ServicioConsulta;
 import ar.com.scandalo.id.servicio.ServicioConsulta.Detalle;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
+import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.dominio.Unidad;
 
 /** Detalle y anulación de un comprobante, y gasto del mes (CU-12, ID-5). */
@@ -40,13 +41,18 @@ public class ConsultaController {
 			BigDecimal alAnular) {
 	}
 
+	/** Lo que sumó al stock de un insumo, lo que hay y lo que quedaría si se anula. */
+	public record Stock(UUID insumoId, String insumo, Unidad unidad, BigDecimal sumado, BigDecimal vigente,
+			BigDecimal alAnular) {
+	}
+
 	/** {@code nombre} es null si la cuenta ya no existe. */
 	public record Autor(String nombre, Instant momento) {
 	}
 
 	public record DetalleComprobante(EstadoComprobante estado, TipoComprobante tipo, Origen origen, Instant cargado,
 			String proveedor, String cuit, String numero, LocalDate fecha, BigDecimal total, Autor confirmado,
-			Autor anulado, List<Item> items, List<Precio> precios) {
+			Autor anulado, List<Item> items, List<Precio> precios, List<Stock> stock) {
 	}
 
 	public record ParteGasto(String categoria, BigDecimal monto, int porcentaje) {
@@ -73,7 +79,8 @@ public class ConsultaController {
 		return new DetalleComprobante(f.estado(), f.tipo(), Origen.segun(f.archivo()), f.cargado(), f.proveedor(),
 				f.cuit(), f.numero(), f.fecha(), f.total(), para(f.confirmado()), para(f.anulado()),
 				d.items().stream().map(ConsultaController::para).toList(),
-				d.precios().stream().map(ConsultaController::para).toList());
+				d.precios().stream().map(ConsultaController::para).toList(),
+				d.stock().stream().map(ConsultaController::para).toList());
 	}
 
 	@PostMapping("/comprobantes/{id}/anular")
@@ -107,6 +114,10 @@ public class ConsultaController {
 	private static Item para(ItemComprado i) {
 		return new Item(i.descripcion(), i.cantidad(), i.unidad(), i.precio(), i.subtotal(), i.excluido(),
 				i.insumo());
+	}
+
+	private static Stock para(StockDeCompra s) {
+		return new Stock(s.ingredienteId(), s.nombre(), s.unidad(), s.sumado(), s.vigente(), s.alAnular());
 	}
 
 	private static Precio para(PrecioDeCompra p) {

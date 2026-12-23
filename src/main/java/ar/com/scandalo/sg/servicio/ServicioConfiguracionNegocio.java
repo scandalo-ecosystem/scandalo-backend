@@ -16,6 +16,7 @@ import java.util.zip.ZipOutputStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,7 @@ import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.sg.dominio.Csv;
+import ar.com.scandalo.sg.dominio.PlanCambiado;
 import ar.com.scandalo.sg.repositorio.RepositorioConfiguracionNegocio;
 import ar.com.scandalo.sg.repositorio.RepositorioConfiguracionNegocio.Archivos;
 import ar.com.scandalo.sg.repositorio.RepositorioDescarga;
@@ -60,12 +62,15 @@ public class ServicioConfiguracionNegocio {
 
 	private final AlmacenArchivos almacen;
 
+	private final ApplicationEventPublisher eventos;
+
 	public ServicioConfiguracionNegocio(RepositorioConfiguracionNegocio configuracion, RepositorioDescarga descarga,
-			RepositorioEquipo equipo, AlmacenArchivos almacen) {
+			RepositorioEquipo equipo, AlmacenArchivos almacen, ApplicationEventPublisher eventos) {
 		this.configuracion = configuracion;
 		this.descarga = descarga;
 		this.equipo = equipo;
 		this.almacen = almacen;
+		this.eventos = eventos;
 	}
 
 	/** Mismas reglas que el alta; el plan tiene su propia operación. */
@@ -104,6 +109,7 @@ public class ServicioConfiguracionNegocio {
 			invitaciones.forEach(id -> equipo.cerrar(id, "CANCELADA"));
 		}
 		configuracion.cambiarPlan(a.negocioId(), plan);
+		eventos.publishEvent(new PlanCambiado(a.negocioId(), plan));
 	}
 
 	/** ZIP con una planilla por tema. */

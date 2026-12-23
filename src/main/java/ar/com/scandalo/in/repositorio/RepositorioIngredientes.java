@@ -42,7 +42,10 @@ public class RepositorioIngredientes {
 			        where h.ingrediente_id = i.id and not h.anulado) as actualizado,
 			       (i.costo_unitario_actual > 0
 			        or exists (select 1 from public.historial_precios h where h.ingrediente_id = i.id)
-			        or exists (select 1 from public.plato_items p where p.ingrediente_id = i.id)) as unidad_fija
+			        or exists (select 1 from public.plato_items p where p.ingrediente_id = i.id)) as unidad_fija,
+			       i.stock_actual,
+			       (select max(m.fecha) from public.movimientos_stock m
+			        where m.negocio_id = i.negocio_id and m.ingrediente_id = i.id) as movido
 			from public.ingredientes i
 			where i.negocio_id = :negocio""";
 
@@ -52,6 +55,12 @@ public class RepositorioIngredientes {
 			and (cast(:categoria as text) is null or i.categoria = :categoria)
 			and strpos(%s, %s) > 0""".formatted(sinAcentos("i.nombre"), sinAcentos(":buscar"));
 
+	/** Solo los que están debajo de su mínimo, si {@code bajo}; uno sin movimientos no cuenta (AN-1). */
+	private static final String STOCK_BAJO = """
+
+			and (not :bajo or i.stock_actual < i.stock_minimo and exists (select 1 from public.movimientos_stock m
+			    where m.negocio_id = i.negocio_id and m.ingrediente_id = i.id))""";
+
 	private final JdbcClient jdbc;
 
 	public RepositorioIngredientes(JdbcClient jdbc) {
@@ -59,23 +68,27 @@ public class RepositorioIngredientes {
 	}
 
 	/** Página de ingredientes por nombre; {@code buscar} vacío y {@code categoria} null traen todos. */
-	public List<Ingrediente> listar(UUID negocioId, String buscar, String categoria, int limite, long desde) {
+	public List<Ingrediente> listar(UUID negocioId, String buscar, String categoria, boolean bajo, int limite,
+			long desde) {
 		return jdbc
-			.sql(SELECCION + FILTRO + " order by " + sinAcentos("i.nombre") + ", i.id limit :limite offset :desde")
+			.sql(SELECCION + FILTRO + STOCK_BAJO + " order by " + sinAcentos("i.nombre") + ", i.id limit :limite offset :desde")
 			.param("negocio", negocioId)
 			.param("buscar", buscar)
 			.param("categoria", categoria)
+			.param("bajo", bajo)
 			.param("limite", limite)
 			.param("desde", desde)
 			.query(RepositorioIngredientes::fila)
 			.list();
 	}
 
-	public int contar(UUID negocioId, String buscar, String categoria) {
-		return jdbc.sql("select count(*) from public.ingredientes i where i.negocio_id = :negocio" + FILTRO)
+	public int contar(UUID negocioId, String buscar, String categoria, boolean bajo) {
+		return jdbc
+			.sql("select count(*) from public.ingredientes i where i.negocio_id = :negocio" + FILTRO + STOCK_BAJO)
 			.param("negocio", negocioId)
 			.param("buscar", buscar)
 			.param("categoria", categoria)
+			.param("bajo", bajo)
 			.query(Integer.class)
 			.single();
 	}
@@ -209,6 +222,20 @@ public class RepositorioIngredientes {
 			.list();
 	}
 
+	/** Insumos a los que un comprobante les dio precio o stock. */
+	public List<UUID> insumosDe(UUID negocioId, UUID comprobanteId) {
+		return jdbc.sql("""
+				select h.ingrediente_id from public.historial_precios h
+				join public.ingredientes i on i.id = h.ingrediente_id
+				where i.negocio_id = :negocio and h.comprobante_id = :comprobante
+				union select m.ingrediente_id from public.movimientos_stock m
+				where m.negocio_id = :negocio and m.comprobante_id = :comprobante""")
+			.param("negocio", negocioId)
+			.param("comprobante", comprobanteId)
+			.query(UUID.class)
+			.list();
+	}
+
 	/** Los precios del comprobante dejan de contar, pero no se borran (RNF-12). */
 	public void anularPrecios(UUID negocioId, UUID comprobanteId) {
 		jdbc.sql("""
@@ -255,9 +282,9 @@ public class RepositorioIngredientes {
 			.single();
 	}
 
-	/** Borra el ingrediente con sus ajustes manuales y su relación con proveedores. */
+	/** Borra el ingrediente con sus ajustes manuales, su stock inicial y su relación con proveedores. */
 	public void eliminar(UUID negocioId, UUID id) {
-		for (String tabla : List.of("historial_precios", "proveedores_ingredientes")) {
+		for (String tabla : List.of("historial_precios", "proveedores_ingredientes", "movimientos_stock")) {
 			jdbc.sql("""
 					delete from public.%s where ingrediente_id in
 					(select i.id from public.ingredientes i where i.negocio_id = :negocio and i.id = :id)"""
@@ -271,10 +298,12 @@ public class RepositorioIngredientes {
 
 	private static Ingrediente fila(ResultSet rs, int i) throws SQLException {
 		OffsetDateTime actualizado = rs.getObject("actualizado", OffsetDateTime.class);
+		OffsetDateTime movido = rs.getObject("movido", OffsetDateTime.class);
 		return new Ingrediente(rs.getObject("id", UUID.class), rs.getString("nombre"),
 				rs.getString("categoria"), Unidad.valueOf(rs.getString("unidad_medida")),
 				rs.getBigDecimal("precio"), rs.getBigDecimal("stock_minimo"), rs.getBigDecimal("stock_deseado_optimo"),
-				actualizado == null ? null : actualizado.toInstant(), rs.getBoolean("unidad_fija"));
+				actualizado == null ? null : actualizado.toInstant(), rs.getBoolean("unidad_fija"),
+				movido == null ? null : rs.getBigDecimal("stock_actual"), movido == null ? null : movido.toInstant());
 	}
 
 }

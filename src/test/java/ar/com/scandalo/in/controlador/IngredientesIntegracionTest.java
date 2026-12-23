@@ -304,7 +304,7 @@ class IngredientesIntegracionTest {
 		rol("COCINERO");
 
 		assertThat(ver("")).hasStatusOk().bodyJson().extractingPath("$.insumos[0]").asMap()
-			.containsOnlyKeys("id", "nombre", "categoria", "unidad");
+			.containsOnlyKeys("id", "nombre", "categoria", "unidad", "stock");
 		assertThat(crear("{\"nombre\": \"Ajo\", \"unidad\": \"KG\"}")).hasStatus(403);
 		assertThat(editar(sal, "{\"nombre\": \"Ajo\", \"unidad\": \"KG\", \"precio\": 1}")).hasStatus(403);
 		assertThat(borrar(sal)).hasStatus(403);

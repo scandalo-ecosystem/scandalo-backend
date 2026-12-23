@@ -23,7 +23,8 @@ import ar.com.scandalo.an.dominio.TipoAlerta;
 public class RepositorioAlertas {
 
 	/** Qué avisos quiere el negocio, desde qué aumento, en porcentaje, y si manda el resumen por correo (AN-4). */
-	public record Configuracion(BigDecimal umbral, boolean precio, boolean margen, boolean resumen) {
+	public record Configuracion(BigDecimal umbral, boolean precio, boolean margen, boolean stock,
+			boolean resumen) {
 	}
 
 	/** {@code tipos} son los que se pueden ver; los demás filtros en null no filtran. */
@@ -48,21 +49,23 @@ public class RepositorioAlertas {
 
 	public Configuracion configuracion(UUID negocioId) {
 		return jdbc.sql("""
-				select umbral_aumento_pct, alerta_precio, alerta_margen, resumen_diario
+				select umbral_aumento_pct, alerta_precio, alerta_margen, alerta_stock, resumen_diario
 				from public.negocios where id = :negocio""")
 			.param("negocio", negocioId)
-			.query((rs, n) -> new Configuracion(rs.getBigDecimal(1), rs.getBoolean(2), rs.getBoolean(3), rs.getBoolean(4)))
+			.query((rs, n) -> new Configuracion(rs.getBigDecimal(1), rs.getBoolean(2), rs.getBoolean(3),
+					rs.getBoolean(4), rs.getBoolean(5)))
 			.single();
 	}
 
 	public void configurar(UUID negocioId, Configuracion c) {
 		jdbc.sql("""
 				update public.negocios set umbral_aumento_pct = :umbral, alerta_precio = :precio, alerta_margen = :margen,
-				    resumen_diario = :resumen where id = :negocio""")
+				    alerta_stock = :stock, resumen_diario = :resumen where id = :negocio""")
 			.param("negocio", negocioId)
 			.param("umbral", c.umbral())
 			.param("precio", c.precio())
 			.param("margen", c.margen())
+			.param("stock", c.stock())
 			.param("resumen", c.resumen())
 			.update();
 	}
@@ -138,6 +141,16 @@ public class RepositorioAlertas {
 			.param("negocio", negocioId)
 			.param("tipo", tipo.name())
 			.param("entidades", entidades)
+			.update();
+	}
+
+	/** Da por resueltas todas las abiertas de ese tipo. */
+	public void cerrarTodas(UUID negocioId, TipoAlerta tipo) {
+		jdbc.sql("""
+				update public.alertas set resuelta = true, leida = true
+				where negocio_id = :negocio and tipo_alerta = :tipo and not resuelta""")
+			.param("negocio", negocioId)
+			.param("tipo", tipo.name())
 			.update();
 	}
 

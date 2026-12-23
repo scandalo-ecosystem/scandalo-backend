@@ -41,6 +41,8 @@ public class ServicioIngredientes {
 
 	public static final String UNIDAD_FIJA = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta.";
 
+	public static final String UNIDAD_CON_STOCK = "No se puede cambiar la unidad porque el insumo ya tiene stock registrado.";
+
 	public static final String STOCK_INVALIDO = "El stock deseado no puede ser menor que el mínimo.";
 
 	public static final String CON_COMPRAS = "No se puede eliminar porque tiene compras registradas.";
@@ -49,20 +51,21 @@ public class ServicioIngredientes {
 
 	public static final int TAMANO_MAXIMO = 200;
 
-	/** Datos del formulario tal como llegan de la web. */
+	/** Datos del formulario tal como llegan de la web; {@code stockActual}, solo si se carga lo que ya había. */
 	public record DatosIngrediente(String nombre, String categoria, String unidad, BigDecimal precio,
-			BigDecimal stockMinimo, BigDecimal stockDeseado) {
+			BigDecimal stockMinimo, BigDecimal stockDeseado, BigDecimal stockActual) {
 	}
 
 	/** {@code evolucion} es null para el Cocinero, que no ve costos. */
 	public record InsumoListado(Ingrediente insumo, Evolucion evolucion) {
 	}
 
-	public record Pagina(List<InsumoListado> insumos, int total) {
+	/** {@code conStock}: si corresponde mostrar el stock (IN-4, SG-8). */
+	public record Pagina(List<InsumoListado> insumos, int total, boolean conStock) {
 	}
 
-	/** Filtros de la lista tal como llegan; {@code orden} vacío es por nombre. */
-	public record Consulta(String buscar, String categoria, String orden, int pagina, int tamano) {
+	/** Filtros de la lista tal como llegan; {@code orden} vacío es por nombre; {@code bajo}, solo con stock bajo. */
+	public record Consulta(String buscar, String categoria, String orden, boolean bajo, int pagina, int tamano) {
 	}
 
 	/** Solo los que aumentaron en 30 días, de mayor a menor (IN-3). */
@@ -74,13 +77,16 @@ public class ServicioIngredientes {
 
 	private final ServicioHistorial historial;
 
+	private final ServicioStock stock;
+
 	private final ApplicationEventPublisher eventos;
 
 	public ServicioIngredientes(RepositorioIngredientes ingredientes, ServicioCostos costos,
-			ServicioHistorial historial, ApplicationEventPublisher eventos) {
+			ServicioHistorial historial, ServicioStock stock, ApplicationEventPublisher eventos) {
 		this.ingredientes = ingredientes;
 		this.costos = costos;
 		this.historial = historial;
+		this.stock = stock;
 		this.eventos = eventos;
 	}
 
@@ -93,14 +99,21 @@ public class ServicioIngredientes {
 		if (!vacio(c.orden()) && !POR_AUMENTO.equals(c.orden())) {
 			throw invalido("orden");
 		}
+		if (c.bajo()) {
+			negocio.exigirPlanAvanzado();
+			if (!vacio(c.orden())) {
+				throw invalido("orden");
+			}
+		}
+		boolean conStock = stock.seMuestra(negocio);
 		String categoria = vacio(c.categoria()) ? null : c.categoria();
 		String buscar = limpiar(c.buscar());
 		long desde = (c.pagina() - 1L) * c.tamano();
 		if (vacio(c.orden())) {
 			return new Pagina(
 					conEvolucion(negocio,
-							ingredientes.listar(negocio.negocioId(), buscar, categoria, c.tamano(), desde)),
-					ingredientes.contar(negocio.negocioId(), buscar, categoria));
+							ingredientes.listar(negocio.negocioId(), buscar, categoria, c.bajo(), c.tamano(), desde)),
+					ingredientes.contar(negocio.negocioId(), buscar, categoria, c.bajo()), conStock);
 		}
 		List<UUID> aumentos = historial.aumentos(negocio, buscar, categoria);
 		List<UUID> pagina = aumentos.stream().skip(desde).limit(c.tamano()).toList();
@@ -108,7 +121,7 @@ public class ServicioIngredientes {
 			.stream()
 			.sorted(Comparator.comparing(i -> pagina.indexOf(i.id())))
 			.toList();
-		return new Pagina(conEvolucion(negocio, insumos), aumentos.size());
+		return new Pagina(conEvolucion(negocio, insumos), aumentos.size(), conStock);
 	}
 
 	private List<InsumoListado> conEvolucion(NegocioActivo negocio, List<Ingrediente> insumos) {
@@ -143,6 +156,9 @@ public class ServicioIngredientes {
 		if (precio != null) {
 			ajustar(negocio, id, precio);
 		}
+		if (d.stockActual() != null) {
+			stock.cargarInicial(negocio, id, d.stockActual());
+		}
 		return id;
 	}
 
@@ -150,13 +166,17 @@ public class ServicioIngredientes {
 	public void modificar(NegocioActivo negocio, UUID id, DatosIngrediente d) {
 		exigirPermisos(negocio, d);
 		DatosGuardados datos = validar(negocio, d);
-		Ingrediente actual = ingredientes.bloquear(negocio.negocioId(), id)
-			.orElseThrow(ServicioIngredientes::noExiste);
+		ingredientes.bloquear(negocio.negocioId(), id).orElseThrow(ServicioIngredientes::noExiste);
+		// Se lee después de bloquearlo: otra operación pudo darle su primer precio o su primer movimiento.
+		Ingrediente actual = ingredientes.buscar(negocio.negocioId(), List.of(id)).getFirst();
 		// Un insumo con precio no vuelve a quedar sin precio.
 		BigDecimal precio = d.precio() == null && actual.precio() == null ? null
 				: ServicioCostos.validar(d.precio());
 		if (actual.unidad() != datos.unidad() && actual.unidadFija()) {
 			throw new ErrorDeNegocio(409, UNIDAD_FIJA, List.of("unidad"));
+		}
+		if (actual.unidad() != datos.unidad() && actual.stock() != null) {
+			throw new ErrorDeNegocio(409, UNIDAD_CON_STOCK, List.of("unidad"));
 		}
 		exigirNombreLibre(negocio, datos.nombre(), id);
 		DatosGuardados finales = negocio.plan() == Plan.AVANZADO ? datos
@@ -168,6 +188,12 @@ public class ServicioIngredientes {
 		});
 		if (precio != null) {
 			ajustar(negocio, id, precio);
+		}
+		if (d.stockActual() != null) {
+			stock.cargarInicial(negocio, id, d.stockActual());
+		}
+		else if (negocio.plan() == Plan.AVANZADO) {
+			stock.revisarMinimo(negocio, id);
 		}
 	}
 
@@ -199,10 +225,10 @@ public class ServicioIngredientes {
 		return new ErrorDeNegocio(400, ManejadorDeErrores.DATOS_INVALIDOS, List.of(campo));
 	}
 
-	/** El stock mínimo y el deseado son del plan avanzado (tabla 6.2). */
+	/** El stock es del plan avanzado (tabla 6.2). */
 	private static void exigirPermisos(NegocioActivo negocio, DatosIngrediente d) {
 		negocio.exigirRol(Rol.ENCARGADO);
-		if (d.stockMinimo() != null || d.stockDeseado() != null) {
+		if (d.stockMinimo() != null || d.stockDeseado() != null || d.stockActual() != null) {
 			negocio.exigirPlanAvanzado();
 		}
 	}

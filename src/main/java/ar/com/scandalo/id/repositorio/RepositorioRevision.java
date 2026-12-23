@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -42,6 +43,10 @@ public class RepositorioRevision {
 	/** Encabezado ya validado; lo que falta es null. */
 	public record DatosGuardados(TipoComprobante tipo, UUID proveedorId, String numero, LocalDate fecha,
 			BigDecimal total, List<String> dudas) {
+	}
+
+	/** Comprobante que puede ser de la misma compra. */
+	public record Parecido(TipoComprobante tipo, String numero, LocalDate fecha) {
 	}
 
 	/** Insumo para elegir, con su costo vigente y la fecha de su última factura confirmada. */
@@ -131,6 +136,33 @@ public class RepositorioRevision {
 			.param("numero", numero)
 			.query((rs, n) -> rs.getObject("created_at", OffsetDateTime.class).toInstant())
 			.optional();
+	}
+
+	/**
+	 * Comprobantes confirmados que pueden ser de la misma compra: del mismo proveedor, del otro tipo, con fecha a
+	 * no más de {@code dias} y que sumaron stock de alguno de estos insumos (IN-4). Del más nuevo al más viejo.
+	 */
+	public List<Parecido> parecidos(UUID negocioId, DatosGuardados d, Set<UUID> insumos, int dias) {
+		if (insumos.isEmpty()) {
+			return List.of();
+		}
+		return jdbc.sql("""
+				select c.tipo, c.numero_comprobante, c.fecha_emision from public.comprobantes c
+				where c.negocio_id = :negocio and c.proveedor_id = :proveedor and c.tipo <> :tipo
+				and c.estado = 'CONFIRMADO' and abs(c.fecha_emision - :fecha) <= :dias
+				and exists (select 1 from public.movimientos_stock m
+				    where m.negocio_id = c.negocio_id and m.comprobante_id = c.id and m.ingrediente_id in (:insumos)
+				    and m.tipo_movimiento = 'ENTRADA_COMPRA')
+				order by c.fecha_emision desc, c.id""")
+			.param("negocio", negocioId)
+			.param("proveedor", d.proveedorId())
+			.param("tipo", d.tipo().name())
+			.param("fecha", d.fecha())
+			.param("dias", dias)
+			.param("insumos", insumos)
+			.query((rs, n) -> new Parecido(TipoComprobante.valueOf(rs.getString("tipo")),
+					rs.getString("numero_comprobante"), rs.getObject("fecha_emision", LocalDate.class)))
+			.list();
 	}
 
 	/** Comprobante vacío, sin archivo ni tarea de lectura (ID-4). */

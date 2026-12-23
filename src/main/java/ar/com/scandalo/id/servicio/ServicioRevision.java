@@ -32,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import ar.com.scandalo.comun.dominio.Cuit;
 import ar.com.scandalo.comun.dominio.Decimales;
+import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
@@ -48,10 +49,12 @@ import ar.com.scandalo.id.repositorio.RepositorioRevision;
 import ar.com.scandalo.id.repositorio.RepositorioRevision.DatosGuardados;
 import ar.com.scandalo.id.repositorio.RepositorioRevision.Encabezado;
 import ar.com.scandalo.id.repositorio.RepositorioRevision.InsumoVinculable;
+import ar.com.scandalo.id.repositorio.RepositorioRevision.Parecido;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.servicio.ServicioCostos;
+import ar.com.scandalo.in.servicio.ServicioStock;
 import ar.com.scandalo.pp.dominio.Proveedor;
 import ar.com.scandalo.pp.repositorio.RepositorioProveedores;
 
@@ -79,7 +82,12 @@ public class ServicioRevision {
 
 	public static final String OTRA_UNIDAD = "Hay ítems con una unidad que no se puede convertir a la de su insumo.";
 
+	/** Detalle del 409 que pide {@code yaEntro}. */
+	public static final String YA_ENTRO = "yaEntro";
+
 	private static final int ITEMS_MAXIMOS = 300;
+
+	private static final int DIAS_ENTRE_PARECIDOS = 30;
 
 	/** Los que tienen error se completan a mano (ID-2.2). */
 	private static final Set<EstadoComprobante> REVISABLES = EnumSet.of(EstadoComprobante.POR_REVISAR,
@@ -100,9 +108,12 @@ public class ServicioRevision {
 			BigDecimal subtotal, boolean dudoso, boolean excluido, UUID ingredienteId) {
 	}
 
-	/** Lo que se ve en la pantalla; {@code dudas}, los campos que siguen resaltados. */
+	/**
+	 * Lo que se ve en la pantalla; {@code dudas}, los campos que siguen resaltados; {@code yaEntro}, si la
+	 * mercadería ya sumó stock con otro comprobante, null mientras no se preguntó.
+	 */
 	public record DatosRevision(String tipo, UUID proveedorId, String numero, LocalDate fecha, BigDecimal total,
-			List<String> dudas, List<DatosItem> items) {
+			List<String> dudas, List<DatosItem> items, Boolean yaEntro) {
 	}
 
 	/** {@code sugerido} solo viene si el renglón no está vinculado. */
@@ -117,7 +128,7 @@ public class ServicioRevision {
 			List<ItemSugerido> items, List<InsumoVinculable> insumos) {
 	}
 
-	private record Validados(DatosGuardados datos, List<ItemRevisado> items) {
+	private record Validados(DatosGuardados datos, List<ItemRevisado> items, Boolean yaEntro) {
 	}
 
 	private final RepositorioRevision revision;
@@ -130,6 +141,8 @@ public class ServicioRevision {
 
 	private final ServicioCostos costos;
 
+	private final ServicioStock stock;
+
 	private final Clock reloj;
 
 	private final ApplicationEventPublisher eventos;
@@ -138,12 +151,13 @@ public class ServicioRevision {
 
 	public ServicioRevision(RepositorioRevision revision, RepositorioComprobantes comprobantes,
 			RepositorioProveedores proveedores, RepositorioIngredientes ingredientes, ServicioCostos costos,
-			Clock reloj, ApplicationEventPublisher eventos, PlatformTransactionManager transacciones) {
+			ServicioStock stock, Clock reloj, ApplicationEventPublisher eventos, PlatformTransactionManager transacciones) {
 		this.revision = revision;
 		this.comprobantes = comprobantes;
 		this.proveedores = proveedores;
 		this.ingredientes = ingredientes;
 		this.costos = costos;
+		this.stock = stock;
 		this.reloj = reloj;
 		this.eventos = eventos;
 		this.transaccion = new TransactionTemplate(transacciones);
@@ -219,8 +233,8 @@ public class ServicioRevision {
 
 	/**
 	 * Guarda lo que se ve y lo confirma, todo o nada: comprobante, historial y costo de los insumos (solo
-	 * facturas) y qué insumos vende el proveedor.
-	 * @throws ErrorDeNegocio 409 si ya fue cargado (ID-3.1)
+	 * facturas), stock (plan avanzado) y qué insumos vende el proveedor.
+	 * @throws ErrorDeNegocio 409 si ya fue cargado (ID-3.1) o si falta decir si la mercadería ya entró
 	 */
 	public void confirmar(NegocioActivo negocio, UUID id, DatosRevision d) {
 		negocio.exigirRol(Rol.ENCARGADO);
@@ -247,14 +261,44 @@ public class ServicioRevision {
 		repetido(n, v.datos()).ifPresent(e -> {
 			throw e;
 		});
+		Map<UUID, BigDecimal> cantidades = cantidades(incluidos, unidades);
+		boolean yaEntro = negocio.plan() == Plan.AVANZADO && yaEntro(n, v, cantidades.keySet());
 		revision.guardar(n, id, v.datos(), v.items());
 		revision.confirmar(n, id, negocio.usuarioId());
 		eventos.publishEvent(new ComprobanteResuelto(n, id));
 		if (v.datos().tipo() == TipoComprobante.FACTURA) {
 			costos.registrarCompra(negocio, PreciosDeFactura.calcular(incluidos, unidades), id);
 		}
+		if (!yaEntro) {
+			stock.registrarCompra(negocio, cantidades, id);
+		}
 		proveedores.agregarInsumos(n, v.datos().proveedorId(),
 				incluidos.stream().map(ItemRevisado::ingredienteId).collect(Collectors.toSet()));
+	}
+
+	/** Lo que entra de cada insumo, en su unidad (IN-4, IN-7). */
+	private static Map<UUID, BigDecimal> cantidades(List<ItemRevisado> items, Map<UUID, Unidad> unidades) {
+		return items.stream()
+			.collect(Collectors.toMap(ItemRevisado::ingredienteId,
+					i -> i.unidad().convertir(i.cantidad(), unidades.get(i.ingredienteId())), BigDecimal::add));
+	}
+
+	/**
+	 * La factura y el remito de una misma compra suman una sola vez. Si hay otro comprobante que puede ser de esta
+	 * mercadería, lo decide el usuario.
+	 * @throws ErrorDeNegocio 409 si todavía no se le preguntó
+	 */
+	private boolean yaEntro(UUID negocioId, Validados v, Set<UUID> insumos) {
+		List<Parecido> parecidos = revision.parecidos(negocioId, v.datos(), insumos, DIAS_ENTRE_PARECIDOS);
+		if (!parecidos.isEmpty() && v.yaEntro() == null) {
+			throw new ErrorDeNegocio(409,
+					"¿Esta mercadería ya entró con %s?".formatted(parecidos.stream()
+						.map(p -> "%s %s del %s".formatted(p.tipo() == TipoComprobante.FACTURA ? "la factura" : "el remito",
+								p.numero(), DIA.format(p.fecha())))
+						.collect(Collectors.joining(" o "))),
+					List.of(YA_ENTRO));
+		}
+		return !parecidos.isEmpty() && v.yaEntro();
 	}
 
 	private EstadoComprobante bloquearRevisable(UUID negocioId, UUID id) {
@@ -347,7 +391,7 @@ public class ServicioRevision {
 		return new Validados(
 				new DatosGuardados(valor(TipoComprobante.class, d.tipo(), "tipo"), d.proveedorId(), numero, d.fecha(),
 						numero(d.total(), Decimales::monto, "total"), dudas),
-				items.stream().map(ServicioRevision::validar).toList());
+				items.stream().map(ServicioRevision::validar).toList(), d.yaEntro());
 	}
 
 	private static ItemRevisado validar(DatosItem i) {

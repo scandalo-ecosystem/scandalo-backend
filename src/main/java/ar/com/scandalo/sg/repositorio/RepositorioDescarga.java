@@ -24,9 +24,13 @@ public class RepositorioDescarga {
 	static {
 		CONSULTAS.put("insumos", """
 				select i.nombre as "Insumo", i.categoria as "Categoría", %s as "Unidad",
-				       i.costo_unitario_actual as "Precio actual", i.stock_actual as "Stock actual",
+				       i.costo_unitario_actual as "Precio actual", %s as "Stock actual",
 				       i.stock_minimo as "Stock mínimo", i.stock_deseado_optimo as "Stock deseado"
-				from public.ingredientes i where i.negocio_id = :n order by i.nombre""".formatted(unidad("i.unidad_medida")));
+				from public.ingredientes i where i.negocio_id = :n order by i.nombre""".formatted(unidad("i.unidad_medida"),
+				// Sin movimientos no se sabe cuánto hay: la celda queda vacía.
+				"""
+						case when exists (select 1 from public.movimientos_stock m
+						    where m.negocio_id = i.negocio_id and m.ingrediente_id = i.id) then i.stock_actual end"""));
 		CONSULTAS.put("precios", """
 				select i.nombre as "Insumo", %s as "Fecha", h.precio_unitario as "Precio", %s as "Origen",
 				       c.numero_comprobante as "Comprobante", case when h.anulado then 'Sí' else 'No' end as "Anulado"
