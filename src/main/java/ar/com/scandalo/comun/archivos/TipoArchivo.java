@@ -1,9 +1,13 @@
-package ar.com.scandalo.id.dominio;
+package ar.com.scandalo.comun.archivos;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
-/** Formatos que se aceptan (ID-1). Se reconocen por el contenido: el nombre y el navegador pueden mentir. */
+import org.springframework.core.io.Resource;
+
+/** Formatos que se aceptan (ID-1, PC-1). Se reconocen por el contenido: el nombre y el navegador pueden mentir. */
 public enum TipoArchivo {
 
 	JPG("jpg", "image/jpeg"), PNG("png", "image/png"), PDF("pdf", "application/pdf");
@@ -28,6 +32,16 @@ public enum TipoArchivo {
 
 	public String mime() {
 		return mime;
+	}
+
+	/** Vacío si no se reconoce o pasa los 10 MB. */
+	public static Optional<TipoArchivo> de(Resource archivo) throws IOException {
+		if (archivo.contentLength() > TAMANO_MAXIMO) {
+			return Optional.empty();
+		}
+		try (InputStream datos = archivo.getInputStream()) {
+			return segun(datos.readNBytes(INICIO));
+		}
 	}
 
 	public static Optional<TipoArchivo> segun(byte[] inicio) {

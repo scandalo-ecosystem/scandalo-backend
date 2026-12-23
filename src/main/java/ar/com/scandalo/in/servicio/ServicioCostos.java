@@ -1,11 +1,17 @@
 package ar.com.scandalo.in.servicio;
 
+import static ar.com.scandalo.in.repositorio.RepositorioIngredientes.ORDEN_DE_BLOQUEO;
+
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,12 +19,16 @@ import ar.com.scandalo.comun.dominio.Decimales;
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
+import ar.com.scandalo.in.dominio.CostosCambiados;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 
-/** Costo unitario vigente: todo cambio pasa por acá y queda en el historial (IN-2, RNF-12). */
+/**
+ * Costo unitario vigente: todo cambio pasa por acá, queda en el historial (IN-2, RNF-12) y se avisa con
+ * {@link CostosCambiados} (PC-4).
+ */
 @Service
 public class ServicioCostos {
 
@@ -30,8 +40,11 @@ public class ServicioCostos {
 
 	private final RepositorioIngredientes ingredientes;
 
-	public ServicioCostos(RepositorioIngredientes ingredientes) {
+	private final ApplicationEventPublisher eventos;
+
+	public ServicioCostos(RepositorioIngredientes ingredientes, ApplicationEventPublisher eventos) {
 		this.ingredientes = ingredientes;
+		this.eventos = eventos;
 	}
 
 	/** Ajuste manual de uno o varios precios: se guardan todos o ninguno (IN-2). */
@@ -42,11 +55,14 @@ public class ServicioCostos {
 			throw ServicioIngredientes.invalido("id");
 		}
 		// Siempre en el mismo orden, para que dos ajustes a la vez no se bloqueen entre sí.
-		cambios.stream()
+		List<CambioDePrecio> validos = cambios.stream()
 			.map(c -> new CambioDePrecio(c.id(), validar(c.precio())))
-			.sorted(Comparator.comparing(CambioDePrecio::id))
-			.toList()
-			.forEach(c -> actualizar(negocio.negocioId(), c.id(), c.precio(), negocio.usuarioId()));
+			.sorted(Comparator.comparing(CambioDePrecio::id, ORDEN_DE_BLOQUEO))
+			.toList();
+		avisar(negocio.negocioId(),
+				validos.stream()
+					.filter(c -> cambiar(negocio.negocioId(), c.id(), c.precio(), negocio.usuarioId()))
+					.map(CambioDePrecio::id));
 	}
 
 	/**
@@ -56,21 +72,36 @@ public class ServicioCostos {
 	 */
 	@Transactional
 	public void actualizar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
-		Ingrediente actual = ingredientes.bloquear(negocioId, ingredienteId)
-			.orElseThrow(ServicioIngredientes::noExiste);
-		if (actual.precio() == null || actual.precio().compareTo(precio) != 0) {
-			ingredientes.registrarPrecio(negocioId, ingredienteId, precio, OrigenPrecio.AJUSTE_MANUAL, usuarioId, null);
+		if (cambiar(negocioId, ingredienteId, precio, usuarioId)) {
+			avisar(negocioId, Stream.of(ingredienteId));
 		}
 	}
 
+	private boolean cambiar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
+		Ingrediente actual = ingredientes.bloquear(negocioId, ingredienteId)
+			.orElseThrow(ServicioIngredientes::noExiste);
+		if (mismo(actual.precio(), precio)) {
+			return false;
+		}
+		ingredientes.registrarPrecio(negocioId, ingredienteId, precio, OrigenPrecio.AJUSTE_MANUAL, usuarioId, null);
+		return true;
+	}
+
 	/**
-	 * Precio de una factura que se está confirmando (IN-2). Queda en el historial aunque no cambie, porque
-	 * ahí se ve cada compra (IN-3). El insumo ya está bloqueado.
+	 * Precios de una factura que se está confirmando, por insumo (IN-2). Quedan en el historial aunque no
+	 * cambien, porque ahí se ve cada compra (IN-3). Los insumos ya están bloqueados.
 	 */
-	public void registrarCompra(NegocioActivo negocio, UUID ingredienteId, BigDecimal precio,
-			UUID comprobanteId) {
-		ingredientes.registrarPrecio(negocio.negocioId(), ingredienteId, validar(precio), OrigenPrecio.FACTURA,
-				negocio.usuarioId(), comprobanteId);
+	@Transactional
+	public void registrarCompra(NegocioActivo negocio, Map<UUID, BigDecimal> precios, UUID comprobanteId) {
+		UUID n = negocio.negocioId();
+		List<UUID> cambian = ingredientes.buscar(n, precios.keySet())
+			.stream()
+			.filter(i -> !mismo(i.precio(), validar(precios.get(i.id()))))
+			.map(Ingrediente::id)
+			.toList();
+		precios.forEach((insumo, precio) -> ingredientes.registrarPrecio(n, insumo, validar(precio),
+				OrigenPrecio.FACTURA, negocio.usuarioId(), comprobanteId));
+		avisar(n, cambian.stream());
 	}
 
 	/** Precios que dejó un comprobante y a cuál volvería cada insumo si se anula (ID-5). */
@@ -88,13 +119,26 @@ public class ServicioCostos {
 		ingredientes.preciosDe(negocioId, comprobanteId)
 			.stream()
 			.map(PrecioDeCompra::ingredienteId)
-			.sorted()
+			.sorted(ORDEN_DE_BLOQUEO)
 			.forEach(i -> ingredientes.bloquear(negocioId, i));
 		List<PrecioDeCompra> precios = ingredientes.preciosDe(negocioId, comprobanteId);
 		ingredientes.anularPrecios(negocioId, comprobanteId);
-		precios.stream()
-			.filter(p -> !Objects.equals(p.vigente(), p.alAnular()))
-			.forEach(p -> ingredientes.volverA(negocioId, p.ingredienteId(), p.alAnular()));
+		List<PrecioDeCompra> cambian = precios.stream().filter(p -> !mismo(p.vigente(), p.alAnular())).toList();
+		cambian.forEach(p -> ingredientes.volverA(negocioId, p.ingredienteId(), p.alAnular()));
+		avisar(negocioId, cambian.stream().map(PrecioDeCompra::ingredienteId));
+	}
+
+	/** Un solo aviso por operación, con todos los insumos ya bloqueados y cambiados. */
+	private void avisar(UUID negocioId, Stream<UUID> insumos) {
+		Set<UUID> cambiados = insumos.collect(Collectors.toSet());
+		if (!cambiados.isEmpty()) {
+			eventos.publishEvent(new CostosCambiados(negocioId, cambiados));
+		}
+	}
+
+	/** null es sin precio. */
+	private static boolean mismo(BigDecimal uno, BigDecimal otro) {
+		return uno == null || otro == null ? uno == otro : uno.compareTo(otro) == 0;
 	}
 
 	/** Precio con 2 decimales y mayor que cero. */

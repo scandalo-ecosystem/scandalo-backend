@@ -1,5 +1,7 @@
 package ar.com.scandalo.id.servicio;
 
+import static ar.com.scandalo.in.repositorio.RepositorioIngredientes.ORDEN_DE_BLOQUEO;
+
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -236,8 +238,7 @@ public class ServicioRevision {
 		revision.guardar(n, id, v.datos(), v.items());
 		revision.confirmar(n, id, negocio.usuarioId());
 		if (v.datos().tipo() == TipoComprobante.FACTURA) {
-			PreciosDeFactura.calcular(incluidos, unidades)
-				.forEach((insumo, precio) -> costos.registrarCompra(negocio, insumo, precio, id));
+			costos.registrarCompra(negocio, PreciosDeFactura.calcular(incluidos, unidades), id);
 		}
 		proveedores.agregarInsumos(n, v.datos().proveedorId(),
 				incluidos.stream().map(ItemRevisado::ingredienteId).collect(Collectors.toSet()));
@@ -263,7 +264,7 @@ public class ServicioRevision {
 			.map(ItemRevisado::ingredienteId)
 			.filter(Objects::nonNull)
 			.distinct()
-			.sorted()
+			.sorted(ORDEN_DE_BLOQUEO)
 			.forEach(i -> unidades.put(i, ingredientes.bloquear(negocioId, i)
 				.map(Ingrediente::unidad)
 				.orElseThrow(ServicioRevision::noExiste)));
