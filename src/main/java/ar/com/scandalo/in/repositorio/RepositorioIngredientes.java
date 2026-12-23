@@ -122,6 +122,15 @@ public class RepositorioIngredientes {
 			.optional();
 	}
 
+	/** Bloquea varios hasta el final de la transacción, en {@link #ORDEN_DE_BLOQUEO}. */
+	public void bloquear(UUID negocioId, Collection<UUID> ids) {
+		if (!ids.isEmpty()) {
+			jdbc.sql("""
+					select id from public.ingredientes where negocio_id = :negocio and id in (:ids)
+					order by id for update""").param("negocio", negocioId).param("ids", ids).query(UUID.class).list();
+		}
+	}
+
 	/** Si otro ingrediente del negocio tiene ese nombre, sin distinguir mayúsculas ni acentos. */
 	public boolean existeNombre(UUID negocioId, String nombre, UUID excepto) {
 		return jdbc.sql("""

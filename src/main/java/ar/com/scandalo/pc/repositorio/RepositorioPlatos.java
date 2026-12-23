@@ -165,6 +165,11 @@ public class RepositorioPlatos {
 		return leer(negocioId, "p.id = :id", Map.of("id", id), BLOQUEO).stream().findFirst();
 	}
 
+	/** Los pedidos que son del negocio, ya bloqueados, siempre en el mismo orden. */
+	public List<Plato> bloquear(UUID negocioId, Collection<UUID> ids) {
+		return leer(negocioId, "p.id in (:ids)", Map.of("ids", ids), BLOQUEO);
+	}
+
 	/** Los platos que usan alguno de esos insumos, ya bloqueados, siempre en el mismo orden (PC-4). */
 	public List<Plato> bloquearLosQueUsan(UUID negocioId, Collection<UUID> insumos) {
 		return leer(negocioId, USA_ALGUNO, Map.of("insumos", insumos), BLOQUEO);

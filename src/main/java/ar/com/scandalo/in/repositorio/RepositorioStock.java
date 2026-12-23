@@ -3,6 +3,7 @@ package ar.com.scandalo.in.repositorio;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,10 @@ public class RepositorioStock {
 	public record Origen(TipoMovimiento tipo, UUID comprobanteId, String motivo, UUID usuarioId) {
 	}
 
+	/** Lo que usó una venta de un insumo; negativo si vuelve. */
+	public record Salida(UUID ventaId, UUID ingredienteId, BigDecimal cantidad) {
+	}
+
 	private final JdbcClient jdbc;
 
 	public RepositorioStock(JdbcClient jdbc) {
@@ -31,8 +36,8 @@ public class RepositorioStock {
 	}
 
 	/**
-	 * Suma cada cantidad, que puede ser negativa, y agrega su movimiento con lo que quedó. Es el único lugar que
-	 * cambia el stock. Los insumos ya están bloqueados; la fecha es la del cambio, no la del inicio de la
+	 * Suma cada cantidad, que puede ser negativa, y agrega su movimiento con lo que quedó. Junto con
+	 * {@link #vender}, es el único lugar que cambia el stock. Los insumos ya están bloqueados; la fecha es la del cambio, no la del inicio de la
 	 * transacción.
 	 */
 	public void mover(UUID negocioId, Map<UUID, BigDecimal> cantidades, Origen o) {
@@ -56,6 +61,34 @@ public class RepositorioStock {
 			.param("tipo", o.tipo().name())
 			.param("motivo", o.motivo())
 			.param("usuario", o.usuarioId())
+			.update();
+	}
+
+	/**
+	 * Descuenta las ventas, con un movimiento por cada una. Varias pueden usar el mismo insumo: van en el orden de
+	 * la lista, separadas por un microsegundo para que se vean en ese orden.
+	 */
+	public void vender(UUID negocioId, List<Salida> salidas, UUID usuarioId) {
+		jdbc.sql("""
+				with d as (
+				    select * from unnest(cast(:ventas as uuid[]), cast(:ids as uuid[]), cast(:cantidades as numeric[]))
+				        with ordinality as t (venta, id, cantidad, orden)),
+				cambiado as (
+				    update public.ingredientes i set stock_actual = i.stock_actual - s.total
+				    from (select id, sum(cantidad) as total from d group by id) s
+				    where i.id = s.id and i.negocio_id = :negocio
+				    returning i.id, i.stock_actual + s.total as antes)
+				insert into public.movimientos_stock (negocio_id, ingrediente_id, venta_id, tipo_movimiento, cantidad,
+				    stock_resultante, usuario_id, fecha)
+				select :negocio, d.id, d.venta, 'SALIDA_VENTA', -d.cantidad,
+				    c.antes - sum(d.cantidad) over (partition by d.id order by d.orden), :usuario,
+				    statement_timestamp() + d.orden * interval '1 microsecond'
+				from d join cambiado c on c.id = d.id""")
+			.param("negocio", negocioId)
+			.param("ventas", salidas.stream().map(s -> s.ventaId().toString()).toArray(String[]::new))
+			.param("ids", salidas.stream().map(s -> s.ingredienteId().toString()).toArray(String[]::new))
+			.param("cantidades", salidas.stream().map(s -> s.cantidad().toPlainString()).toArray(String[]::new))
+			.param("usuario", usuarioId)
 			.update();
 	}
 
@@ -85,11 +118,14 @@ public class RepositorioStock {
 	/** Del más nuevo al más viejo. */
 	public List<MovimientoStock> movimientos(UUID negocioId, UUID ingredienteId, int limite, long desde) {
 		return jdbc.sql("""
-				select m.*, u.nombre as usuario, c.tipo as comprobante_tipo, c.numero_comprobante, p.razon_social
+				select m.*, u.nombre as usuario, c.tipo as comprobante_tipo, c.numero_comprobante, p.razon_social,
+				       v.fecha as dia, pl.nombre as plato
 				from public.movimientos_stock m
 				left join public.usuarios u on u.id = m.usuario_id
 				left join public.comprobantes c on c.id = m.comprobante_id
 				left join public.proveedores p on p.id = c.proveedor_id
+				left join public.ventas v on v.id = m.venta_id
+				left join public.platos pl on pl.id = v.plato_id
 				where m.negocio_id = :negocio and m.ingrediente_id = :insumo
 				order by m.fecha desc, m.id desc limit :limite offset :desde""")
 			.param("negocio", negocioId)
@@ -117,7 +153,9 @@ public class RepositorioStock {
 				rs.getBigDecimal("stock_resultante"), rs.getString("motivo"), rs.getString("usuario"),
 				comprobante == null ? null
 						: new MovimientoStock.Comprobante(comprobante, rs.getString("comprobante_tipo"),
-								rs.getString("numero_comprobante"), rs.getString("razon_social")));
+								rs.getString("numero_comprobante"), rs.getString("razon_social")),
+				rs.getString("plato") == null ? null
+						: new MovimientoStock.Venta(rs.getString("plato"), rs.getObject("dia", LocalDate.class)));
 	}
 
 }

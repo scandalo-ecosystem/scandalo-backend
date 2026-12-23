@@ -1,8 +1,13 @@
 package ar.com.scandalo.in.servicio;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -24,6 +29,7 @@ import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.repositorio.RepositorioStock;
 import ar.com.scandalo.in.repositorio.RepositorioStock.Origen;
+import ar.com.scandalo.in.repositorio.RepositorioStock.Salida;
 
 /**
  * Stock vigente: todo cambio pasa por acá, deja su movimiento (IN-4, RNF-12) y se avisa con
@@ -74,6 +80,14 @@ public class ServicioStock {
 	public record Ajustado(BigDecimal stock, BigDecimal cambio) {
 	}
 
+	/** Lo que usó una venta de un insumo, en su unidad; negativo si se corrige y vuelve. */
+	public record SalidaPorVenta(UUID ventaId, UUID ingredienteId, BigDecimal cantidad) {
+	}
+
+	/** Nombres de los insumos que quedaron en negativo y de los que no se descontaron por estar sin registrar. */
+	public record TrasLasVentas(List<String> enNegativo, List<String> sinRegistrar) {
+	}
+
 	public record Consulta(Ingrediente insumo, List<MovimientoStock> movimientos, int total) {
 	}
 
@@ -90,7 +104,7 @@ public class ServicioStock {
 		this.eventos = eventos;
 	}
 
-	/** Movimientos de un insumo para cualquier rol y plan; el Cocinero no ve de qué compra salieron (CP-11). */
+	/** Movimientos de un insumo para cualquier rol y plan; el Cocinero no ve de qué compra o venta salieron (CP-11). */
 	@Transactional(readOnly = true)
 	public Consulta ver(NegocioActivo negocio, UUID id, int pagina) {
 		if (pagina < 1) {
@@ -104,7 +118,7 @@ public class ServicioStock {
 		List<MovimientoStock> movimientos = stock.movimientos(n, id, POR_PAGINA, (pagina - 1L) * POR_PAGINA);
 		return new Consulta(insumo,
 				negocio.rol().alcanza(Rol.ENCARGADO) ? movimientos
-						: movimientos.stream().map(MovimientoStock::sinComprobante).toList(),
+						: movimientos.stream().map(MovimientoStock::sinOrigen).toList(),
 				stock.contar(n, id));
 	}
 
@@ -255,6 +269,55 @@ public class ServicioStock {
 				new Origen(TipoMovimiento.REVERSION_COMPRA, comprobanteId, null, negocio.usuarioId()));
 	}
 
+	/** Antes de {@link #registrarVentas}: nadie más les cambia el stock hasta el final de la transacción. */
+	@Transactional
+	public void bloquear(NegocioActivo negocio, Collection<UUID> insumos) {
+		ingredientes.bloquear(negocio.negocioId(), insumos);
+	}
+
+	/**
+	 * Descuenta las ventas de insumos ya bloqueados, con un movimiento por venta e insumo (IN-5). Los que están sin
+	 * registrar no se tocan: arrancarían en negativo sin saber cuánto había.
+	 */
+	@Transactional
+	public TrasLasVentas registrarVentas(NegocioActivo negocio, List<SalidaPorVenta> salidas) {
+		UUID n = negocio.negocioId();
+		Set<UUID> ids = salidas.stream()
+			.filter(s -> s.cantidad().signum() != 0)
+			.map(SalidaPorVenta::ingredienteId)
+			.collect(Collectors.toSet());
+		Map<UUID, BigDecimal> queda = new HashMap<>();
+		List<String> sinRegistrar = new ArrayList<>();
+		for (Ingrediente i : enOrden(ingredientes.buscar(n, ids))) {
+			if (i.stock() == null) {
+				sinRegistrar.add(i.nombre());
+			}
+			else {
+				queda.put(i.id(), i.stock());
+			}
+		}
+		List<SalidaPorVenta> validas = salidas.stream()
+			.filter(s -> s.cantidad().signum() != 0 && queda.containsKey(s.ingredienteId()))
+			.toList();
+		for (SalidaPorVenta s : validas) {
+			entra(s.cantidad(), "platos");
+			queda.merge(s.ingredienteId(), s.cantidad(), (hay, usa) -> entra(hay.subtract(usa), "platos"));
+		}
+		if (validas.isEmpty()) {
+			return new TrasLasVentas(List.of(), sinRegistrar);
+		}
+		stock.vender(n, validas.stream().map(s -> new Salida(s.ventaId(), s.ingredienteId(), s.cantidad())).toList(),
+				negocio.usuarioId());
+		List<Ingrediente> movidos = enOrden(ingredientes.buscar(n, queda.keySet()));
+		avisar(negocio, movidos);
+		return new TrasLasVentas(
+				movidos.stream().filter(i -> i.stock().signum() < 0).map(Ingrediente::nombre).toList(), sinRegistrar);
+	}
+
+	private static List<Ingrediente> enOrden(List<Ingrediente> insumos) {
+		return insumos.stream().sorted(Comparator.comparing(Ingrediente::nombre, String.CASE_INSENSITIVE_ORDER)).toList();
+	}
+
 	/** Vuelve a mirar si falta el insumo, sin mover el stock: cambió su mínimo. */
 	@Transactional
 	public void revisarMinimo(NegocioActivo negocio, UUID id) {
@@ -293,8 +356,12 @@ public class ServicioStock {
 
 	/** Con 3 decimales, si entra en la columna. */
 	private static BigDecimal entra(BigDecimal cantidad) {
+		return entra(cantidad, "items");
+	}
+
+	private static BigDecimal entra(BigDecimal cantidad, String campo) {
 		return Decimales.cantidad(cantidad)
-			.orElseThrow(() -> new ErrorDeNegocio(400, STOCK_EXCEDIDO, List.of("items")));
+			.orElseThrow(() -> new ErrorDeNegocio(400, STOCK_EXCEDIDO, List.of(campo)));
 	}
 
 }

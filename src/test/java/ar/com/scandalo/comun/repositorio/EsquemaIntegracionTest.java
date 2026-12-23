@@ -192,6 +192,18 @@ class EsquemaIntegracionTest {
 	}
 
 	@Test
+	void unaVentaPorPlatoYDiaDesdeCero() {
+		UUID negocio = negocio();
+		UUID plato = jdbc.queryForObject("insert into platos (negocio_id, nombre, rendimiento_porciones, margen_objetivo_pct) "
+				+ "values (?, 'Pizza', 1, 65) returning id", UUID.class, negocio);
+		UUID usuario = usuario();
+		String sql = "insert into ventas (negocio_id, plato_id, cantidad, usuario_id) values (?, ?, ?, ?)";
+		rechaza(sql, negocio, plato, -1, usuario);
+		jdbc.update(sql, negocio, plato, 0, usuario);
+		rechaza(sql, negocio, plato, 1, usuario);
+	}
+
+	@Test
 	void pedidoEnviadoNecesitaCanal() {
 		UUID negocio = negocio();
 		rechaza("insert into pedidos_proveedor (negocio_id, proveedor_id, estado, total_estimado, creado_por) "
