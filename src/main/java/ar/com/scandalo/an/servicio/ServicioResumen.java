@@ -101,7 +101,7 @@ public class ServicioResumen {
 			}
 		}
 		if (enviados > antes) {
-			log.info("Resumen diario: {} correos", enviados - antes);
+			log.info("Resumen diario: correos enviados: {}", enviados - antes);
 		}
 	}
 
