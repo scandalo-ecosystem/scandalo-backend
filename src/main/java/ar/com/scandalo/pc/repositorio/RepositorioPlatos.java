@@ -157,6 +157,11 @@ public class RepositorioPlatos {
 		return leer(negocioId, "p.id = :id", Map.of("id", id), "").stream().findFirst();
 	}
 
+	/** Los pedidos que son del negocio, sin un orden en particular. */
+	public List<Plato> buscar(UUID negocioId, Collection<UUID> ids) {
+		return ids.isEmpty() ? List.of() : leer(negocioId, "p.id in (:ids)", Map.of("ids", ids), "");
+	}
+
 	/**
 	 * Lo trae y bloquea su fila hasta el final de la transacción. Los insumos se bloquean antes que los
 	 * platos, siempre en ese orden.

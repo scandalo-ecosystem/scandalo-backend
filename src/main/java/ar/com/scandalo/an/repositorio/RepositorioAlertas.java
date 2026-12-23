@@ -164,15 +164,23 @@ public class RepositorioAlertas {
 
 	/** Primero las críticas y, dentro de cada severidad, las más nuevas. */
 	public List<Alerta> listar(UUID negocioId, Filtro filtro, int limite, long desde) {
+		return leer("""
+				order by case a.nivel_severidad when 'CRITICAL' then 0 when 'WARNING' then 1 else 2 end,
+				    a.created_at desc, a.id""", negocioId, filtro, limite, desde);
+	}
+
+	/** Las más nuevas sin resolver, sin importar la severidad (RD-1). */
+	public List<Alerta> ultimas(UUID negocioId, List<TipoAlerta> tipos, int cuantas) {
+		return leer("order by a.created_at desc, a.id", negocioId, new Filtro(tipos, null, null, false), cuantas, 0);
+	}
+
+	private List<Alerta> leer(String orden, UUID negocioId, Filtro filtro, int limite, long desde) {
 		return filtrar("""
 				select a.id, a.tipo_alerta, a.nivel_severidad, a.titulo, a.mensaje, a.entidad_id, a.leida, a.resuelta,
 				       a.created_at,
 				       case a.entidad_tipo when 'COMPROBANTE' then (select c.estado from public.comprobantes c
 				           where c.id = a.entidad_id and c.negocio_id = a.negocio_id) end as estado
-				from public.alertas a""" + FILTRO + """
-
-				order by case a.nivel_severidad when 'CRITICAL' then 0 when 'WARNING' then 1 else 2 end,
-				    a.created_at desc, a.id limit :limite offset :desde""", negocioId, filtro)
+				from public.alertas a""" + FILTRO + "\n" + orden + " limit :limite offset :desde", negocioId, filtro)
 			.param("limite", limite)
 			.param("desde", desde)
 			.query((rs, n) -> new Alerta(rs.getObject("id", UUID.class),
