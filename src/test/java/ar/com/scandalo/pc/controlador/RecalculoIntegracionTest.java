@@ -305,8 +305,8 @@ class RecalculoIntegracionTest {
 		jdbc.sql("""
 				with i as (insert into public.ingredientes (negocio_id, nombre, unidad_medida, costo_unitario_actual)
 				    select :n, 'Insumo ' || k, 'KG', 1000 from generate_series(1, 9) k returning id),
-				p as (insert into public.platos (negocio_id, nombre, categoria, rendimiento_porciones, margen_objetivo_pct)
-				    select :n, 'Plato ' || k, 'PRINCIPALES', 2, 65 from generate_series(1, 200) k returning id)
+				p as (insert into public.platos (negocio_id, nombre, categoria, rendimiento_porciones, margen_objetivo_pct,
+				    precio_carta) select :n, 'Plato ' || k, 'PRINCIPALES', 2, 65, 2000 from generate_series(1, 200) k returning id)
 				insert into public.plato_items (plato_id, ingrediente_id, cantidad_bruta, unidad, porcentaje_merma)
 				select p.id, t.id, 0.1, 'KG', 0 from p, (select id from i union all select :queso) t""")
 			.param("n", resto)
@@ -323,6 +323,11 @@ class RecalculoIntegracionTest {
 			.param("n", resto)
 			.query(Integer.class)
 			.single()).isEqualTo(200);
+		assertThat(jdbc.sql("""
+				select count(*) from public.alertas where negocio_id = :n and tipo_alerta = 'MARGEN_EN_RIESGO'""")
+			.param("n", resto)
+			.query(Integer.class)
+			.single()).isEqualTo(201);
 	}
 
 	@Test

@@ -50,7 +50,7 @@ public class RepositorioPlatos {
 	}
 
 	/** Filtros de la lista; null no filtra. */
-	public record Filtro(String buscar, CategoriaPlato categoria, Boolean activo, Orden orden) {
+	public record Filtro(String buscar, CategoriaPlato categoria, Boolean activo, UUID insumo, Orden orden) {
 	}
 
 	/**
@@ -85,6 +85,8 @@ public class RepositorioPlatos {
 			where p.negocio_id = :negocio
 			and (cast(:categoria as text) is null or p.categoria = :categoria)
 			and (cast(:activo as boolean) is null or p.activo = :activo)
+			and (cast(:insumo as uuid) is null
+			    or exists (select 1 from public.plato_items i where i.plato_id = p.id and i.ingrediente_id = cast(:insumo as uuid)))
 			and (not :conMargen or %s)
 			and strpos(%s, %s) > 0""".formatted(CON_MARGEN, sinAcentos("p.nombre"), sinAcentos(":buscar"));
 
@@ -145,6 +147,7 @@ public class RepositorioPlatos {
 			.param("negocio", negocioId)
 			.param("categoria", f.categoria() == null ? null : f.categoria().name())
 			.param("activo", f.activo())
+			.param("insumo", f.insumo())
 			.param("conMargen", f.orden() != Orden.NOMBRE)
 			.param("buscar", f.buscar());
 	}

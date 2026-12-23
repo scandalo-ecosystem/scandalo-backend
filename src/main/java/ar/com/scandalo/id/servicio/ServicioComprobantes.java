@@ -12,6 +12,7 @@ import java.util.stream.IntStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -25,6 +26,7 @@ import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
+import ar.com.scandalo.id.dominio.ComprobanteEliminado;
 import ar.com.scandalo.id.dominio.EstadoComprobante;
 import ar.com.scandalo.id.dominio.TipoComprobante;
 import ar.com.scandalo.id.repositorio.RepositorioComprobantes;
@@ -70,14 +72,18 @@ public class ServicioComprobantes {
 
 	private final LectorOcr lector;
 
+	private final ApplicationEventPublisher eventos;
+
 	private final TransactionTemplate transaccion;
 
 	public ServicioComprobantes(RepositorioComprobantes comprobantes, RepositorioProveedores proveedores,
-			AlmacenArchivos almacen, LectorOcr lector, PlatformTransactionManager transacciones) {
+			AlmacenArchivos almacen, LectorOcr lector, ApplicationEventPublisher eventos,
+			PlatformTransactionManager transacciones) {
 		this.comprobantes = comprobantes;
 		this.proveedores = proveedores;
 		this.almacen = almacen;
 		this.lector = lector;
+		this.eventos = eventos;
 		this.transaccion = new TransactionTemplate(transacciones);
 	}
 
@@ -168,6 +174,7 @@ public class ServicioComprobantes {
 				throw new ErrorDeNegocio(409, NO_SE_DESCARTA);
 			}
 			comprobantes.borrar(negocio.negocioId(), id, c.tarea());
+			eventos.publishEvent(new ComprobanteEliminado(negocio.negocioId(), id));
 			return c.archivo();
 		});
 		if (archivo != null) {

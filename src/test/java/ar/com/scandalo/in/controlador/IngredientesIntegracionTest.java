@@ -417,6 +417,13 @@ class IngredientesIntegracionTest {
 			.param("id", harina)
 			.query(Integer.class)
 			.list()).containsExactly(5, 10, 20, 30, 40, 50, 60);
+		// Una sola alerta, del primer precio al último (AN-1).
+		assertThat(jdbc.sql("select mensaje from public.alertas where entidad_id = :id")
+			.param("id", harina)
+			.query(String.class)
+			.list()).singleElement()
+			.asString()
+			.contains("Pasó de $ 5 a $ 60 por ");
 	}
 
 }

@@ -3,6 +3,7 @@ package ar.com.scandalo.pc.servicio;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -12,6 +13,7 @@ import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.CostosCambiados;
+import ar.com.scandalo.pc.dominio.MargenesCambiados;
 import ar.com.scandalo.pc.dominio.Plato;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Afectados;
@@ -25,8 +27,11 @@ public class ServicioRecalculo {
 
 	private final RepositorioPlatos platos;
 
-	public ServicioRecalculo(RepositorioPlatos platos) {
+	private final ApplicationEventPublisher eventos;
+
+	public ServicioRecalculo(RepositorioPlatos platos, ApplicationEventPublisher eventos) {
 		this.platos = platos;
+		this.eventos = eventos;
 	}
 
 	/**
@@ -44,6 +49,9 @@ public class ServicioRecalculo {
 		});
 		platos.actualizarCostos(evento.negocioId(), afectados);
 		platos.registrarHistorial(evento.negocioId(), afectados);
+		if (!afectados.isEmpty()) {
+			eventos.publishEvent(new MargenesCambiados(evento.negocioId(), afectados));
+		}
 	}
 
 	/** Cuántos platos usan esos insumos y los primeros por nombre. */

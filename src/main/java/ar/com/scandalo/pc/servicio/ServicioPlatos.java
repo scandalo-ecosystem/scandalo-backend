@@ -16,6 +16,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +33,9 @@ import ar.com.scandalo.pc.dominio.Escandallo;
 import ar.com.scandalo.pc.dominio.InsumoUsado;
 import ar.com.scandalo.pc.dominio.ItemReceta;
 import ar.com.scandalo.pc.dominio.Margen;
+import ar.com.scandalo.pc.dominio.MargenesCambiados;
 import ar.com.scandalo.pc.dominio.Plato;
+import ar.com.scandalo.pc.dominio.PlatoEliminado;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Filtro;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Orden;
@@ -93,18 +96,24 @@ public class ServicioPlatos {
 	public record Destacados(List<Tarjeta> menores, List<Tarjeta> mayores) {
 	}
 
-	public record Consulta(String buscar, String categoria, Boolean activo, String orden, int pagina, int tamano) {
+	/** {@code insumo} deja solo los platos que lo usan; null no filtra. */
+	public record Consulta(String buscar, String categoria, Boolean activo, UUID insumo, String orden, int pagina,
+			int tamano) {
 	}
 
-	public record Pagina(List<Tarjeta> platos, int total) {
+	/** {@code insumo} es el nombre del insumo por el que se filtró, o null. */
+	public record Pagina(List<Tarjeta> platos, int total, String insumo) {
 	}
 
 	private final RepositorioPlatos platos;
 
 	private final Clock reloj;
 
-	public ServicioPlatos(RepositorioPlatos platos, Clock reloj) {
+	private final ApplicationEventPublisher eventos;
+
+	public ServicioPlatos(RepositorioPlatos platos, Clock reloj, ApplicationEventPublisher eventos) {
 		this.platos = platos;
+		this.eventos = eventos;
 		this.reloj = reloj;
 	}
 
@@ -112,9 +121,15 @@ public class ServicioPlatos {
 	public Pagina listar(NegocioActivo negocio, Consulta c) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		Filtro filtro = filtro(c);
+		String insumo = c.insumo() == null ? null
+				: platos.insumos(negocio.negocioId(), List.of(c.insumo()))
+					.stream()
+					.findFirst()
+					.orElseThrow(ServicioPlatos::noExiste)
+					.nombre();
 		return new Pagina(
 				platos.listar(negocio.negocioId(), filtro, c.tamano(), (c.pagina() - 1L) * c.tamano()),
-				platos.contar(negocio.negocioId(), filtro));
+				platos.contar(negocio.negocioId(), filtro), insumo);
 	}
 
 	static Filtro filtro(Consulta c) {
@@ -123,6 +138,7 @@ public class ServicioPlatos {
 		}
 		return new Filtro(limpiar(c.buscar()),
 				vacio(c.categoria()) ? null : valor(CategoriaPlato.class, c.categoria(), "categoria"), c.activo(),
+				c.insumo(),
 				vacio(c.orden()) ? Orden.NOMBRE : valor(Orden.class, c.orden().toUpperCase(Locale.ROOT), "orden"));
 	}
 
@@ -180,8 +196,12 @@ public class ServicioPlatos {
 		platos.bloquearInsumos(n, ids(items(d.items())));
 		Plato actual = platos.bloquear(n, id).orElseThrow(ServicioPlatos::noExiste);
 		BigDecimal margen = margenPermitido(negocio, d.margenObjetivo(), actual.escandallo().margenObjetivo());
-		guardar(negocio, validar(negocio, id, d, margen, d.activo() == null ? actual.activo() : d.activo(), actual),
-				false);
+		Plato nuevo = validar(negocio, id, d, margen, d.activo() == null ? actual.activo() : d.activo(), actual);
+		guardar(negocio, nuevo, false);
+		if (nuevo.activo() != actual.activo() || !Objects.equals(nuevo.margen(), actual.margen())
+				|| margen.compareTo(actual.escandallo().margenObjetivo()) != 0) {
+			eventos.publishEvent(new MargenesCambiados(n, List.of(nuevo)));
+		}
 	}
 
 	/** Fija el precio de carta (CU-23): solo el Dueño (tabla 6.1). El mismo precio no cambia nada. */
@@ -195,7 +215,9 @@ public class ServicioPlatos {
 			return;
 		}
 		platos.cambiarPrecio(n, id, precio);
-		platos.registrarHistorial(n, List.of(ver(negocio, id)));
+		List<Plato> cambiado = List.of(ver(negocio, id));
+		platos.registrarHistorial(n, cambiado);
+		eventos.publishEvent(new MargenesCambiados(n, cambiado));
 	}
 
 	/** Copia la receta, la categoría, las porciones y el margen; no la foto ni el precio de carta. */
@@ -228,6 +250,7 @@ public class ServicioPlatos {
 			throw new ErrorDeNegocio(409, CON_VENTAS);
 		}
 		platos.eliminar(negocio.negocioId(), id);
+		eventos.publishEvent(new PlatoEliminado(negocio.negocioId(), id));
 		return plato.rutaFoto();
 	}
 

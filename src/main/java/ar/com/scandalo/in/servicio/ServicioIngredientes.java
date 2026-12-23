@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import ar.com.scandalo.comun.error.ManejadorDeErrores;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Ingrediente;
+import ar.com.scandalo.in.dominio.InsumoEliminado;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes.DatosGuardados;
@@ -72,11 +74,14 @@ public class ServicioIngredientes {
 
 	private final ServicioHistorial historial;
 
+	private final ApplicationEventPublisher eventos;
+
 	public ServicioIngredientes(RepositorioIngredientes ingredientes, ServicioCostos costos,
-			ServicioHistorial historial) {
+			ServicioHistorial historial, ApplicationEventPublisher eventos) {
 		this.ingredientes = ingredientes;
 		this.costos = costos;
 		this.historial = historial;
+		this.eventos = eventos;
 	}
 
 	/** Lista para cualquier rol; el controlador le saca los costos al Cocinero (CP-11). */
@@ -183,6 +188,7 @@ public class ServicioIngredientes {
 			throw new ErrorDeNegocio(409, CON_COMPRAS);
 		}
 		ingredientes.eliminar(negocio.negocioId(), id);
+		eventos.publishEvent(new InsumoEliminado(negocio.negocioId(), id));
 	}
 
 	static ErrorDeNegocio noExiste() {
