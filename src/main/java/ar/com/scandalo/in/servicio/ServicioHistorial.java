@@ -17,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Comparacion;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.PuntoPrecio;
@@ -108,7 +107,7 @@ public class ServicioHistorial {
 	}
 
 	/** Insumos que aumentaron en el período, de mayor a menor. */
-	List<UUID> aumentos(NegocioActivo negocio, String buscar, Categoria categoria) {
+	List<UUID> aumentos(NegocioActivo negocio, String buscar, String categoria) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		return historial.comparaciones(negocio.negocioId(), buscar, categoria, inicio())
 			.stream()

@@ -332,16 +332,18 @@ class ConsultaIntegracionTest {
 	void id5GastoDelMesPorCategoria() {
 		UUID leche = insumo("Leche", "LACTEOS");
 		LocalDate mes = HOY.withDayOfMonth(1);
-		confirmar("FACTURA", "1", mes, item(harina, "600", false), item(leche, "300", false), item(sal, "100", false),
-				item(sal, "50", true), item(null, "70", true));
+		UUID uno = confirmar("FACTURA", "1", mes, item(harina, "600", false), item(leche, "300", false),
+				item(sal, "100", false), item(sal, "50", true), item(null, "70", true));
+		jdbc.sql("update public.comprobantes set monto_total = 1250 where id = :id").param("id", uno).update();
 		confirmar("REMITO", "2", mes, item(harina, "999", false));
 		confirmar("FACTURA", "3", mes.minusDays(1), item(harina, "999", false));
 		assertThat(anular(confirmar("FACTURA", "4", mes, item(leche, "999", false)))).hasStatus(204);
 
 		assertThat(ver("/gasto")).hasStatusOk().bodyJson().isStrictlyEqualTo("""
-				{"total": 1000.00, "partes": [{"categoria": "DESPENSA", "monto": 600.00, "porcentaje": 60},
-				 {"categoria": "LACTEOS", "monto": 300.00, "porcentaje": 30},
-				 {"categoria": "OTROS", "monto": 100.00, "porcentaje": 10}]}""");
+				{"total": 1250.00, "partes": [{"categoria": "DESPENSA", "monto": 600.00, "porcentaje": 48},
+				 {"categoria": "LACTEOS", "monto": 300.00, "porcentaje": 24},
+				 {"categoria": "OTROS", "monto": 100.00, "porcentaje": 8}],
+				 "otrosConceptos": 250.00, "porcentajeOtrosConceptos": 20}""");
 	}
 
 }

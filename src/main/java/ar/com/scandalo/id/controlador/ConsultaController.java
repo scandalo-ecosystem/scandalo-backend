@@ -24,7 +24,6 @@ import ar.com.scandalo.id.repositorio.RepositorioConsulta.ItemComprado;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ProveedorConComprobantes;
 import ar.com.scandalo.id.servicio.ServicioConsulta;
 import ar.com.scandalo.id.servicio.ServicioConsulta.Detalle;
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.dominio.Unidad;
 
@@ -50,10 +49,12 @@ public class ConsultaController {
 			Autor anulado, List<Item> items, List<Precio> precios) {
 	}
 
-	public record ParteGasto(Categoria categoria, BigDecimal monto, int porcentaje) {
+	public record ParteGasto(String categoria, BigDecimal monto, int porcentaje) {
 	}
 
-	public record Gasto(BigDecimal total, List<ParteGasto> partes) {
+	/** {@code otrosConceptos}: impuestos y lo facturado que no es de ningún insumo; negativo si son descuentos. */
+	public record Gasto(BigDecimal total, List<ParteGasto> partes, BigDecimal otrosConceptos,
+			int porcentajeOtrosConceptos) {
 	}
 
 	public record OpcionFiltro(UUID id, String razonSocial) {
@@ -85,7 +86,8 @@ public class ConsultaController {
 	public Gasto gasto(NegocioActivo negocio) {
 		GastoDelMes g = consulta.gasto(negocio);
 		return new Gasto(g.total(),
-				g.partes().stream().map(p -> new ParteGasto(p.categoria(), p.monto(), p.porcentaje())).toList());
+				g.partes().stream().map(p -> new ParteGasto(p.categoria(), p.monto(), p.porcentaje())).toList(),
+				g.otrosConceptos(), g.porcentajeOtrosConceptos());
 	}
 
 	/** Proveedores para el filtro de la lista. */

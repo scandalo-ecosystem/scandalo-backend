@@ -164,7 +164,7 @@ class IngredientesIntegracionTest {
 			{"nombre": "Sal", "unidad": "KG", "precio": 1e15}     | Revisá los datos ingresados.
 			{"nombre": "Sal", "unidad": "KG", "precio": "abc"}    | Revisá los datos ingresados.
 			{"nombre": "Sal", "unidad": "LIBRA"}                  | Revisá los datos ingresados.
-			{"nombre": "Sal", "unidad": "KG", "categoria": "X"}   | Revisá los datos ingresados.
+			{"nombre": "Sal", "unidad": "KG", "categoria": "Una categoría con un nombre larguísimo, de más de 40"} | El nombre de la categoría puede tener hasta 40 caracteres.
 			{"nombre": "Sal", "unidad": "KG", "stockMinimo": -1}  | Revisá los datos ingresados.
 			{"nombre": "Sal", "unidad": "KG", "stockMinimo": 5, "stockDeseado": 3} | El stock deseado no puede ser menor que el mínimo.
 			""")
@@ -264,8 +264,38 @@ class IngredientesIntegracionTest {
 		assertThat(ver("?buscar=pescado")).bodyJson().extractingPath("$.total").isEqualTo(0);
 		assertThat(ver("?tamano=201")).hasStatus(400);
 		assertThat(ver("?pagina=0")).hasStatus(400);
-		assertThat(ver("?categoria=X")).hasStatus(400);
+		assertThat(ver("?categoria=X")).bodyJson().extractingPath("$.total").isEqualTo(0);
 		assertThat(ver("?orden=X")).hasStatus(400);
+	}
+
+	@Test
+	void in1CategoriasPropiasDelNegocio() {
+		insumo("Palta", "  Frutos   secos ", "null");
+		insumo("Nuez", "FRUTOS SECOS", "null");
+		insumo("Servilletas", "Descartables", "null");
+		insumo("Pimentón", "especias y CONDIMENTOS", "null");
+		insumo("Tomate", "Verduras", "null");
+		insumo("Arroz", "Almacen", "null");
+
+		assertThat(ver("/categorias")).hasStatusOk().bodyJson().isStrictlyEqualTo("""
+				["Descartables", "Frutos secos"]""");
+		assertThat(ver("?categoria=Frutos secos")).bodyJson().isLenientlyEqualTo("""
+				{"total": 2, "insumos": [{"nombre": "Nuez", "categoria": "Frutos secos"}, {"nombre": "Palta"}]}""");
+		assertThat(ver("?categoria=ESPECIAS")).bodyJson().extractingPath("$.total").isEqualTo(1);
+		assertThat(ver("?categoria=VERDURAS")).bodyJson().extractingPath("$.total").isEqualTo(1);
+		assertThat(ver("?categoria=DESPENSA")).bodyJson().extractingPath("$.total").isEqualTo(1);
+
+		// Sin insumos que la usen, deja de ofrecerse.
+		assertThat(borrar(jdbc.sql("select id from public.ingredientes where negocio_id = :n and nombre = 'Servilletas'")
+			.param("n", resto)
+			.query(UUID.class)
+			.single())).hasStatus(204);
+		rol("COCINERO");
+		assertThat(ver("/categorias")).bodyJson().isStrictlyEqualTo("[\"Frutos secos\"]");
+
+		// Otro negocio no las ve (CP-12).
+		UUID otro = negocios.crearConDueno(ana, new NuevoNegocio("Otro", Rubro.BAR, null, Moneda.ARS, Plan.BASICO));
+		assertThat(pedir(HttpMethod.GET, otro, "/ingredientes/categorias", "")).bodyJson().isStrictlyEqualTo("[]");
 	}
 
 	@Test

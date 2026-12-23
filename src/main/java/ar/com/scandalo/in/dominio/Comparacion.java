@@ -7,7 +7,7 @@ import java.util.UUID;
  * Precio actual de un insumo contra el que regía al empezar el período. {@code actual} es null si no
  * tuvo ningún precio nuevo en él: está sin actualizar (IN-3).
  */
-public record Comparacion(UUID id, String nombre, Categoria categoria, BigDecimal referencia, BigDecimal actual) {
+public record Comparacion(UUID id, String nombre, String categoria, BigDecimal referencia, BigDecimal actual) {
 
 	public BigDecimal variacion() {
 		return Variacion.entre(referencia, actual);

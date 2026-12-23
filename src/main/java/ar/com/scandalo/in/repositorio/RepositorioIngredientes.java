@@ -15,7 +15,6 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
@@ -32,7 +31,7 @@ public class RepositorioIngredientes {
 	public static final Comparator<UUID> ORDEN_DE_BLOQUEO = Comparator.comparing(UUID::toString);
 
 	/** Datos ya validados para guardar; el precio va aparte porque pasa por el historial (IN-2). */
-	public record DatosGuardados(String nombre, Categoria categoria, Unidad unidad, BigDecimal stockMinimo,
+	public record DatosGuardados(String nombre, String categoria, Unidad unidad, BigDecimal stockMinimo,
 			BigDecimal stockDeseado) {
 	}
 
@@ -60,25 +59,33 @@ public class RepositorioIngredientes {
 	}
 
 	/** Página de ingredientes por nombre; {@code buscar} vacío y {@code categoria} null traen todos. */
-	public List<Ingrediente> listar(UUID negocioId, String buscar, Categoria categoria, int limite, long desde) {
+	public List<Ingrediente> listar(UUID negocioId, String buscar, String categoria, int limite, long desde) {
 		return jdbc
 			.sql(SELECCION + FILTRO + " order by " + sinAcentos("i.nombre") + ", i.id limit :limite offset :desde")
 			.param("negocio", negocioId)
 			.param("buscar", buscar)
-			.param("categoria", categoria == null ? null : categoria.name())
+			.param("categoria", categoria)
 			.param("limite", limite)
 			.param("desde", desde)
 			.query(RepositorioIngredientes::fila)
 			.list();
 	}
 
-	public int contar(UUID negocioId, String buscar, Categoria categoria) {
+	public int contar(UUID negocioId, String buscar, String categoria) {
 		return jdbc.sql("select count(*) from public.ingredientes i where i.negocio_id = :negocio" + FILTRO)
 			.param("negocio", negocioId)
 			.param("buscar", buscar)
-			.param("categoria", categoria == null ? null : categoria.name())
+			.param("categoria", categoria)
 			.query(Integer.class)
 			.single();
+	}
+
+	/** Categorías en uso en el negocio: códigos de base y nombres propios. */
+	public List<String> categorias(UUID negocioId) {
+		return jdbc.sql("select distinct categoria from public.ingredientes where negocio_id = :negocio order by 1")
+			.param("negocio", negocioId)
+			.query(String.class)
+			.list();
 	}
 
 	/** Los ingredientes pedidos que son del negocio, en cualquier orden. */
@@ -123,7 +130,7 @@ public class RepositorioIngredientes {
 				returning id""")
 			.param("negocio", negocioId)
 			.param("nombre", d.nombre())
-			.param("categoria", d.categoria().name())
+			.param("categoria", d.categoria())
 			.param("unidad", d.unidad().name())
 			.param("minimo", d.stockMinimo())
 			.param("deseado", d.stockDeseado())
@@ -140,7 +147,7 @@ public class RepositorioIngredientes {
 			.param("negocio", negocioId)
 			.param("id", id)
 			.param("nombre", d.nombre())
-			.param("categoria", d.categoria().name())
+			.param("categoria", d.categoria())
 			.param("unidad", d.unidad().name())
 			.param("minimo", d.stockMinimo())
 			.param("deseado", d.stockDeseado())
@@ -265,7 +272,7 @@ public class RepositorioIngredientes {
 	private static Ingrediente fila(ResultSet rs, int i) throws SQLException {
 		OffsetDateTime actualizado = rs.getObject("actualizado", OffsetDateTime.class);
 		return new Ingrediente(rs.getObject("id", UUID.class), rs.getString("nombre"),
-				Categoria.valueOf(rs.getString("categoria")), Unidad.valueOf(rs.getString("unidad_medida")),
+				rs.getString("categoria"), Unidad.valueOf(rs.getString("unidad_medida")),
 				rs.getBigDecimal("precio"), rs.getBigDecimal("stock_minimo"), rs.getBigDecimal("stock_deseado_optimo"),
 				actualizado == null ? null : actualizado.toInstant(), rs.getBoolean("unidad_fija"));
 	}

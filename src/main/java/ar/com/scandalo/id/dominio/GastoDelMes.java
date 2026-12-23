@@ -10,34 +10,43 @@ import java.util.Map.Entry;
 import ar.com.scandalo.comun.dominio.Porcentajes;
 import ar.com.scandalo.in.dominio.Categoria;
 
-/** Gasto del mes repartido por categoría: las tres mayores y el resto en OTROS (CU-12, Figma 06). */
-public record GastoDelMes(BigDecimal total, List<Parte> partes) {
+/**
+ * Gasto del mes (CU-12, ID-5). El total es lo que dicen las facturas; se reparte entre las categorías de sus
+ * ítems (las seis mayores y el resto en OTROS) y {@code otrosConceptos}: lo facturado que no es de ningún
+ * insumo, como el IVA y los ítems que quedaron afuera. Es negativo si las facturas tienen descuentos.
+ */
+public record GastoDelMes(BigDecimal total, List<Parte> partes, BigDecimal otrosConceptos,
+		int porcentajeOtrosConceptos) {
 
-	private static final int A_LA_VISTA = 3;
+	private static final int A_LA_VISTA = 6;
 
-	public record Parte(Categoria categoria, BigDecimal monto, int porcentaje) {
+	public record Parte(String categoria, BigDecimal monto, int porcentaje) {
 	}
 
-	public static GastoDelMes de(Map<Categoria, BigDecimal> gastos) {
-		List<Entry<Categoria, BigDecimal>> mayores = gastos.entrySet()
+	public static GastoDelMes de(BigDecimal facturado, Map<String, BigDecimal> porCategoria) {
+		List<Entry<String, BigDecimal>> mayores = porCategoria.entrySet()
 			.stream()
-			.filter(g -> g.getKey() != Categoria.OTROS && g.getValue().signum() > 0)
-			.sorted(Entry.<Categoria, BigDecimal>comparingByValue(Comparator.reverseOrder())
+			.filter(g -> !g.getKey().equals(Categoria.OTROS) && g.getValue().signum() > 0)
+			.sorted(Entry.<String, BigDecimal>comparingByValue(Comparator.reverseOrder())
 				.thenComparing(Entry.comparingByKey()))
 			.limit(A_LA_VISTA)
 			.toList();
-		BigDecimal total = sumar(gastos.values());
-		List<Entry<Categoria, BigDecimal>> todas = new ArrayList<>(mayores);
-		BigDecimal otros = total.subtract(sumar(mayores.stream().map(Entry::getValue).toList()));
+		BigDecimal items = sumar(porCategoria.values());
+		List<Entry<String, BigDecimal>> todas = new ArrayList<>(mayores);
+		BigDecimal otros = items.subtract(sumar(mayores.stream().map(Entry::getValue).toList()));
 		if (otros.signum() > 0) {
 			todas.add(Map.entry(Categoria.OTROS, otros));
 		}
-		int[] porcentajes = Porcentajes.de(todas.stream().map(Entry::getValue).toList());
+		BigDecimal otrosConceptos = facturado.subtract(items);
+		// Un descuento no es una porción: en ese caso los porcentajes son sobre los ítems.
+		List<BigDecimal> montos = new ArrayList<>(todas.stream().map(Entry::getValue).toList());
+		montos.add(otrosConceptos.max(BigDecimal.ZERO));
+		int[] porcentajes = Porcentajes.de(montos);
 		List<Parte> partes = new ArrayList<>();
 		for (int i = 0; i < todas.size(); i++) {
 			partes.add(new Parte(todas.get(i).getKey(), todas.get(i).getValue(), porcentajes[i]));
 		}
-		return new GastoDelMes(total, partes);
+		return new GastoDelMes(facturado, partes, otrosConceptos, porcentajes[todas.size()]);
 	}
 
 	private static BigDecimal sumar(Iterable<BigDecimal> montos) {

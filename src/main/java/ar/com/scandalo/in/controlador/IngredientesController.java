@@ -18,7 +18,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.servicio.ServicioCostos;
@@ -37,13 +36,13 @@ public class IngredientesController {
 	}
 
 	/** Para el Dueño y el Encargado. El stock viaja solo en el plan avanzado. */
-	public record InsumoConCosto(UUID id, String nombre, Categoria categoria, Unidad unidad, BigDecimal precio,
+	public record InsumoConCosto(UUID id, String nombre, String categoria, Unidad unidad, BigDecimal precio,
 			Instant actualizado, boolean unidadFija, BigDecimal stockMinimo, BigDecimal stockDeseado,
 			BigDecimal variacion, List<BigDecimal> evolucion) implements Insumo {
 	}
 
 	/** Para el Cocinero: sin nada que muestre un costo (tabla 6.1, CP-11). */
-	public record InsumoSinCosto(UUID id, String nombre, Categoria categoria, Unidad unidad) implements Insumo {
+	public record InsumoSinCosto(UUID id, String nombre, String categoria, Unidad unidad) implements Insumo {
 	}
 
 	public record PaginaInsumos(List<Insumo> insumos, int total) {
@@ -68,6 +67,12 @@ public class IngredientesController {
 		ServicioIngredientes.Pagina p = ingredientes.listar(negocio,
 				new Consulta(buscar, categoria, orden, pagina, tamano));
 		return new PaginaInsumos(p.insumos().stream().map(i -> para(negocio, i)).toList(), p.total());
+	}
+
+	/** Las categorías propias del negocio; las de base las conoce la web. */
+	@GetMapping("/ingredientes/categorias")
+	public List<String> categorias(NegocioActivo negocio) {
+		return ingredientes.categoriasPropias(negocio);
 	}
 
 	@PostMapping("/ingredientes")

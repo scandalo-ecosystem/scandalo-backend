@@ -6,7 +6,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,7 +17,6 @@ import org.springframework.stereotype.Repository;
 
 import ar.com.scandalo.id.dominio.EstadoComprobante;
 import ar.com.scandalo.id.dominio.TipoComprobante;
-import ar.com.scandalo.in.dominio.Categoria;
 import ar.com.scandalo.in.dominio.Unidad;
 
 /** Detalle, anulación y gasto de los comprobantes (CU-12, ID-5). Todo método filtra por negocio (RNF-05). */
@@ -93,8 +92,8 @@ public class RepositorioConsulta {
 	}
 
 	/** Suma de los ítems de las facturas confirmadas con fecha desde {@code desde} y antes de {@code hasta}. */
-	public Map<Categoria, BigDecimal> gastos(UUID negocioId, LocalDate desde, LocalDate hasta) {
-		Map<Categoria, BigDecimal> gastos = new EnumMap<>(Categoria.class);
+	public Map<String, BigDecimal> gastos(UUID negocioId, LocalDate desde, LocalDate hasta) {
+		Map<String, BigDecimal> gastos = new HashMap<>();
 		jdbc.sql("""
 				select i.categoria, sum(ci.subtotal) as monto
 				from public.comprobantes c join public.comprobante_items ci on ci.comprobante_id = c.id
@@ -107,9 +106,22 @@ public class RepositorioConsulta {
 			.param("desde", desde)
 			.param("hasta", hasta)
 			.query(rs -> {
-				gastos.put(Categoria.valueOf(rs.getString("categoria")), rs.getBigDecimal("monto"));
+				gastos.put(rs.getString("categoria"), rs.getBigDecimal("monto"));
 			});
 		return gastos;
+	}
+
+	/** Suma de los totales de las facturas confirmadas del mismo período. */
+	public BigDecimal facturado(UUID negocioId, LocalDate desde, LocalDate hasta) {
+		return jdbc.sql("""
+				select coalesce(sum(monto_total), 0) from public.comprobantes
+				where negocio_id = :negocio and estado = 'CONFIRMADO' and tipo = 'FACTURA'
+				and fecha_emision >= :desde and fecha_emision < :hasta""")
+			.param("negocio", negocioId)
+			.param("desde", desde)
+			.param("hasta", hasta)
+			.query(BigDecimal.class)
+			.single();
 	}
 
 	/** Los que tienen algún comprobante, también si están inactivos. */
