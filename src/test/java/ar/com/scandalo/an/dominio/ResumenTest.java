@@ -36,7 +36,7 @@ class ResumenTest {
 				Para no recibir este correo, desactivalo en https://web.ejemplo/perfil
 				""");
 		assertThat(r.html()).contains("Hola, Ana:", "Queso aumentó 20,0%", "href=\"https://web.ejemplo/reportes\"",
-				"href=\"https://web.ejemplo/perfil\"");
+				"href=\"https://web.ejemplo/perfil\"", "src=\"https://web.ejemplo/logo-scandalo.png\"");
 	}
 
 	@Test
