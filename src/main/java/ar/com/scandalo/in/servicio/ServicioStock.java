@@ -20,6 +20,7 @@ import ar.com.scandalo.in.dominio.MovimientoStock;
 import ar.com.scandalo.in.dominio.StockCambiado;
 import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.dominio.TipoMovimiento;
+import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.repositorio.RepositorioStock;
 import ar.com.scandalo.in.repositorio.RepositorioStock.Origen;
@@ -39,7 +40,39 @@ public class ServicioStock {
 
 	public static final String STOCK_EXCEDIDO = "La cantidad es demasiado grande. Revisala.";
 
+	public static final String RECUENTO = "Recuento físico";
+
+	public static final String CANTIDAD_INVALIDA = "La cantidad tiene que ser mayor que cero.";
+
+	public static final String CANTIDAD_NEGATIVA = "La cantidad no puede ser negativa.";
+
+	public static final String FALTA_MOTIVO = "Escribí el motivo.";
+
+	public static final String SIN_REGISTRAR = "Todavía no sabemos cuánto hay de este insumo. Primero hacé un recuento.";
+
+	public static final String CAMBIO_EL_STOCK = "El stock cambió mientras tanto. Revisá la cantidad y guardá de nuevo.";
+
 	static final int POR_PAGINA = 10;
+
+	private static final int LARGO_MOTIVO = 120;
+
+	public enum TipoAjuste {
+
+		MERMA, RECUENTO
+
+	}
+
+	/**
+	 * Lo que se perdió o lo que se contó, en una unidad compatible con la del insumo. {@code stockVisto} es el que
+	 * tenía en pantalla quien lo carga, null si estaba sin registrar.
+	 */
+	public record Ajuste(UUID ingredienteId, TipoAjuste tipo, BigDecimal cantidad, Unidad unidad, String motivo,
+			BigDecimal stockVisto) {
+	}
+
+	/** {@code cambio} es 0 si lo contado coincide con el stock. */
+	public record Ajustado(BigDecimal stock, BigDecimal cambio) {
+	}
 
 	public record Consulta(Ingrediente insumo, List<MovimientoStock> movimientos, int total) {
 	}
@@ -106,6 +139,90 @@ public class ServicioStock {
 		}
 		mover(negocio, Map.of(id, ajustada),
 				new Origen(TipoMovimiento.AJUSTE_RECUENTO, null, INICIAL, negocio.usuarioId()));
+	}
+
+	/**
+	 * Merma o recuento de un insumo, para cualquier rol del plan avanzado (CU-20, IN-6).
+	 * @throws ErrorDeNegocio 409 si el stock no es el que vio el usuario, con el vigente en los detalles: puede
+	 * haber entrado una compra o ser el mismo pedido repetido
+	 */
+	@Transactional
+	public Ajustado ajustar(NegocioActivo negocio, Ajuste a) {
+		negocio.exigirPlanAvanzado();
+		if (a.ingredienteId() == null) {
+			throw ServicioIngredientes.invalido("ingredienteId");
+		}
+		if (a.tipo() == null) {
+			throw ServicioIngredientes.invalido("tipo");
+		}
+		String motivo = a.motivo() == null ? "" : a.motivo().strip().replaceAll("\\s+", " ");
+		if (motivo.length() > LARGO_MOTIVO) {
+			throw ServicioIngredientes.invalido("motivo");
+		}
+		UUID n = negocio.negocioId();
+		ingredientes.bloquear(n, a.ingredienteId()).orElseThrow(ServicioIngredientes::noExiste);
+		// Se lee después de bloquearlo: así el stock es el último.
+		Ingrediente insumo = ingredientes.buscar(n, List.of(a.ingredienteId())).getFirst();
+		BigDecimal cantidad = enSuUnidad(a, insumo);
+		if (!mismoStock(a.stockVisto(), insumo.stock())) {
+			throw new ErrorDeNegocio(409, CAMBIO_EL_STOCK, insumo.stock() == null ? List.of("stockVisto")
+					: List.of("stockVisto", insumo.stock().toPlainString()));
+		}
+		return a.tipo() == TipoAjuste.MERMA ? registrarMerma(negocio, insumo, cantidad, motivo)
+				: registrarRecuento(negocio, insumo, cantidad, motivo);
+	}
+
+	private Ajustado registrarMerma(NegocioActivo negocio, Ingrediente insumo, BigDecimal cantidad, String motivo) {
+		if (insumo.stock() == null) {
+			throw new ErrorDeNegocio(409, SIN_REGISTRAR);
+		}
+		if (cantidad.signum() == 0) {
+			throw new ErrorDeNegocio(400, CANTIDAD_INVALIDA, List.of("cantidad"));
+		}
+		if (motivo.isEmpty()) {
+			throw new ErrorDeNegocio(400, FALTA_MOTIVO, List.of("motivo"));
+		}
+		return dejarEn(negocio, insumo, insumo.stock().subtract(cantidad), TipoMovimiento.AJUSTE_MERMA, motivo);
+	}
+
+	private Ajustado registrarRecuento(NegocioActivo negocio, Ingrediente insumo, BigDecimal contado,
+			String motivo) {
+		if (insumo.stock() == null) {
+			// Un movimiento no puede ser de 0: sin nada, sigue sin registrar.
+			if (contado.signum() == 0) {
+				throw new ErrorDeNegocio(400, CANTIDAD_INVALIDA, List.of("cantidad"));
+			}
+			return dejarEn(negocio, insumo, contado, TipoMovimiento.AJUSTE_RECUENTO, INICIAL);
+		}
+		return dejarEn(negocio, insumo, contado, TipoMovimiento.AJUSTE_RECUENTO, motivo.isEmpty() ? RECUENTO : motivo);
+	}
+
+	private Ajustado dejarEn(NegocioActivo negocio, Ingrediente insumo, BigDecimal nuevo, TipoMovimiento tipo,
+			String motivo) {
+		BigDecimal cambio = insumo.stock() == null ? nuevo : nuevo.subtract(insumo.stock());
+		if (Decimales.cantidad(nuevo).isEmpty() || Decimales.cantidad(cambio).isEmpty()) {
+			throw new ErrorDeNegocio(400, STOCK_EXCEDIDO, List.of("cantidad"));
+		}
+		mover(negocio, Map.of(insumo.id(), cambio), new Origen(tipo, null, motivo, negocio.usuarioId()));
+		return new Ajustado(nuevo, cambio);
+	}
+
+	private static BigDecimal enSuUnidad(Ajuste a, Ingrediente insumo) {
+		if (a.unidad() == null || !a.unidad().esCompatible(insumo.unidad())) {
+			throw ServicioIngredientes.invalido("unidad");
+		}
+		if (a.cantidad() == null) {
+			throw ServicioIngredientes.invalido("cantidad");
+		}
+		if (a.cantidad().signum() < 0) {
+			throw new ErrorDeNegocio(400, CANTIDAD_NEGATIVA, List.of("cantidad"));
+		}
+		return Decimales.cantidad(a.unidad().convertir(a.cantidad(), insumo.unidad()))
+			.orElseThrow(() -> new ErrorDeNegocio(400, STOCK_EXCEDIDO, List.of("cantidad")));
+	}
+
+	private static boolean mismoStock(BigDecimal visto, BigDecimal vigente) {
+		return visto == null || vigente == null ? visto == vigente : visto.compareTo(vigente) == 0;
 	}
 
 	/**
