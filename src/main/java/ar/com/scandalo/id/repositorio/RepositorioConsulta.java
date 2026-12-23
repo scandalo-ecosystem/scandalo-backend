@@ -27,9 +27,17 @@ public class RepositorioConsulta {
 	public record Firma(String nombre, Instant momento) {
 	}
 
-	/** {@code archivo} es la ruta del original; null si no tiene. {@code anulado} es null si sigue confirmado. */
+	/** Pedido que completó el comprobante (PP-5). */
+	public record PedidoRecibido(UUID id, Instant enviado) {
+	}
+
+	/**
+	 * {@code archivo} es la ruta del original; null si no tiene. {@code anulado} es null si sigue confirmado;
+	 * {@code pedido}, si no completó ninguno o se anuló.
+	 */
 	public record Ficha(EstadoComprobante estado, TipoComprobante tipo, String proveedor, String cuit, String numero,
-			LocalDate fecha, BigDecimal total, String archivo, Instant cargado, Firma confirmado, Firma anulado) {
+			LocalDate fecha, BigDecimal total, String archivo, Instant cargado, Firma confirmado, Firma anulado,
+			PedidoRecibido pedido) {
 	}
 
 	/** {@code insumo} es null si el renglón quedó afuera sin vincular. */
@@ -49,10 +57,12 @@ public class RepositorioConsulta {
 
 	public Optional<Ficha> buscar(UUID negocioId, UUID id) {
 		return jdbc.sql("""
-				select c.*, p.razon_social, p.cuit, uc.nombre as confirmo, ua.nombre as anulo
+				select c.*, p.razon_social, p.cuit, uc.nombre as confirmo, ua.nombre as anulo,
+				       o.id as pedido, o.fecha_envio as pedido_enviado
 				from public.comprobantes c left join public.proveedores p on p.id = c.proveedor_id
 				left join public.usuarios uc on uc.id = c.confirmado_por
 				left join public.usuarios ua on ua.id = c.anulado_por
+				left join public.pedidos_proveedor o on o.id = c.pedido_id and c.estado = 'CONFIRMADO'
 				where c.negocio_id = :negocio and c.id = :id""")
 			.param("negocio", negocioId)
 			.param("id", id)
@@ -61,7 +71,10 @@ public class RepositorioConsulta {
 					rs.getString("numero_comprobante"), rs.getObject("fecha_emision", LocalDate.class),
 					rs.getBigDecimal("monto_total"), rs.getString("ruta_archivo"),
 					rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-					firma(rs, "confirmo", "confirmado_at"), firma(rs, "anulo", "anulado_at")))
+					firma(rs, "confirmo", "confirmado_at"), firma(rs, "anulo", "anulado_at"),
+					rs.getObject("pedido") == null ? null
+							: new PedidoRecibido(rs.getObject("pedido", UUID.class),
+									rs.getObject("pedido_enviado", OffsetDateTime.class).toInstant())))
 			.optional();
 	}
 

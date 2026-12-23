@@ -112,14 +112,14 @@ public class ServicioCostos {
 
 	/**
 	 * Anula los precios de un comprobante, que ya está bloqueado: cada insumo cuyo costo vigente salió de él vuelve
-	 * al anterior (ID-5).
+	 * al anterior (ID-5). Deja bloqueados todos los insumos del comprobante.
 	 */
 	@Transactional
 	public void anularCompra(UUID negocioId, UUID comprobanteId) {
 		// Primero se bloquean, siempre en el mismo orden; recién después se mira a qué precio vuelven.
-		ingredientes.preciosDe(negocioId, comprobanteId)
+		// Van también los que solo sumaron stock, que se descuenta después.
+		ingredientes.insumosDe(negocioId, comprobanteId)
 			.stream()
-			.map(PrecioDeCompra::ingredienteId)
 			.sorted(ORDEN_DE_BLOQUEO)
 			.forEach(i -> ingredientes.bloquear(negocioId, i));
 		List<PrecioDeCompra> precios = ingredientes.preciosDe(negocioId, comprobanteId);

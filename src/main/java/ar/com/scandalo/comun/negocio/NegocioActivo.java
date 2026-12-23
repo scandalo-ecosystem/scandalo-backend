@@ -27,6 +27,14 @@ public record NegocioActivo(UUID negocioId, UUID usuarioId, Rol rol, Plan plan) 
 		}
 	}
 
+	/** 404 si la ruta nombra otro negocio que el activo, que es el único validado (CP-12.1). */
+	public NegocioActivo exigirMismo(UUID id) {
+		if (!negocioId.equals(id)) {
+			throw new ErrorDeNegocio(404, "No existe.");
+		}
+		return this;
+	}
+
 	/** 403 si el negocio no tiene el plan avanzado (SG-8, CP-11.3). */
 	public void exigirPlanAvanzado() {
 		if (plan != Plan.AVANZADO) {

@@ -20,7 +20,10 @@ import ar.com.scandalo.id.repositorio.RepositorioConsulta.Ficha;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ItemComprado;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ProveedorConComprobantes;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
+import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.servicio.ServicioCostos;
+import ar.com.scandalo.in.servicio.ServicioStock;
+import ar.com.scandalo.pp.servicio.ServicioRecepcion;
 
 /** Consulta y anulación de comprobantes confirmados (CU-12, ID-5, RNF-12). */
 @Service
@@ -32,7 +35,8 @@ public class ServicioConsulta {
 
 	private static final ZoneId ZONA = ZoneId.of("America/Argentina/Buenos_Aires");
 
-	public record Detalle(Ficha ficha, List<ItemComprado> items, List<PrecioDeCompra> precios) {
+	public record Detalle(Ficha ficha, List<ItemComprado> items, List<PrecioDeCompra> precios,
+			List<StockDeCompra> stock) {
 	}
 
 	private final RepositorioConsulta consulta;
@@ -41,13 +45,19 @@ public class ServicioConsulta {
 
 	private final ServicioCostos costos;
 
+	private final ServicioStock stock;
+
+	private final ServicioRecepcion recepcion;
+
 	private final Clock reloj;
 
 	public ServicioConsulta(RepositorioConsulta consulta, RepositorioComprobantes comprobantes, ServicioCostos costos,
-			Clock reloj) {
+			ServicioStock stock, ServicioRecepcion recepcion, Clock reloj) {
 		this.consulta = consulta;
 		this.comprobantes = comprobantes;
 		this.costos = costos;
+		this.stock = stock;
+		this.recepcion = recepcion;
 		this.reloj = reloj;
 	}
 
@@ -60,12 +70,13 @@ public class ServicioConsulta {
 		if (ficha.estado() != EstadoComprobante.CONFIRMADO && ficha.estado() != EstadoComprobante.ANULADO) {
 			throw new ErrorDeNegocio(409, SIN_CONFIRMAR);
 		}
-		return new Detalle(ficha, consulta.items(n, id), costos.preciosDe(n, id));
+		return new Detalle(ficha, consulta.items(n, id), costos.preciosDe(n, id), stock.entradasDe(n, id));
 	}
 
 	/**
 	 * Deshace la confirmación, todo o nada: el comprobante queda «Anulado» y cada insumo vuelve a su costo
-	 * anterior, salvo que ya tenga uno más nuevo (CP-06.1).
+	 * anterior, salvo que ya tenga uno más nuevo, descuenta el stock que sumó (CP-06.1) y el pedido que
+	 * completó vuelve a Enviado (PP-5).
 	 * @throws ErrorDeNegocio 409 si no está confirmado
 	 */
 	@Transactional
@@ -77,7 +88,10 @@ public class ServicioConsulta {
 			throw new ErrorDeNegocio(409, NO_SE_ANULA);
 		}
 		consulta.anular(n, id, negocio.usuarioId());
+		recepcion.anular(n, id);
+		// Bloquea todos los insumos del comprobante, también los que solo sumaron stock.
 		costos.anularCompra(n, id);
+		stock.anularCompra(negocio, id);
 	}
 
 	/** Gasto del mes en curso, según el calendario de Argentina. */

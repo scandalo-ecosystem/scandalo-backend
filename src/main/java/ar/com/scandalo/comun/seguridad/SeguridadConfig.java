@@ -29,7 +29,7 @@ public class SeguridadConfig {
 
 	static final String[] PUBLICOS = { "/estado", "/auth/registrar", "/auth/ingresar", "/auth/renovar",
 			"/auth/reenviar-verificacion", "/auth/recuperar", "/auth/nueva-contrasena",
-			"/acceso-desarrolladores" };
+			"/acceso-desarrolladores", "/invitaciones/ver" };
 
 	@Bean
 	SecurityFilterChain seguridad(HttpSecurity http) throws Exception {

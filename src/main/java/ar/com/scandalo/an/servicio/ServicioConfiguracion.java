@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import ar.com.scandalo.an.repositorio.RepositorioAlertas;
 import ar.com.scandalo.an.repositorio.RepositorioAlertas.Configuracion;
+import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
@@ -21,8 +22,8 @@ public class ServicioConfiguracion {
 
 	private static final BigDecimal MAXIMO = BigDecimal.valueOf(100);
 
-	/** Tal como llega de la web; van todos los valores. */
-	public record Cambio(BigDecimal umbral, Boolean precio, Boolean margen, Boolean resumen) {
+	/** Tal como llega de la web. {@code stock} es del plan avanzado: sin él, o en el básico, queda como está. */
+	public record Cambio(BigDecimal umbral, Boolean precio, Boolean margen, Boolean stock, Boolean resumen) {
 	}
 
 	private final RepositorioAlertas alertas;
@@ -49,7 +50,10 @@ public class ServicioConfiguracion {
 				|| c.umbral().stripTrailingZeros().scale() > 2) {
 			throw new ErrorDeNegocio(400, UMBRAL_INVALIDO, List.of("umbral"));
 		}
-		alertas.configurar(negocio.negocioId(), new Configuracion(c.umbral(), c.precio(), c.margen(), c.resumen()));
+		boolean stock = c.stock() == null || negocio.plan() == Plan.BASICO
+				? alertas.configuracion(negocio.negocioId()).stock() : c.stock();
+		alertas.configurar(negocio.negocioId(),
+				new Configuracion(c.umbral(), c.precio(), c.margen(), stock, c.resumen()));
 	}
 
 }

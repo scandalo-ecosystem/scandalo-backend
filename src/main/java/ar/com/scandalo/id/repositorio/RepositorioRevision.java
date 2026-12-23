@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -36,12 +37,16 @@ public class RepositorioRevision {
 	 */
 	public record Encabezado(EstadoComprobante estado, TipoComprobante tipo, UUID proveedorId, String numero,
 			LocalDate fecha, BigDecimal total, String archivo, Instant cargado, String proveedorLeido,
-			String cuitLeido, BigDecimal impuestos, List<String> dudas, boolean aMano) {
+			String cuitLeido, BigDecimal impuestos, List<String> dudas, boolean aMano, UUID pedidoId) {
 	}
 
-	/** Encabezado ya validado; lo que falta es null. */
+	/** Encabezado ya validado; lo que falta es null. {@code pedidoId}: el pedido que recibe (PP-5). */
 	public record DatosGuardados(TipoComprobante tipo, UUID proveedorId, String numero, LocalDate fecha,
-			BigDecimal total, List<String> dudas) {
+			BigDecimal total, List<String> dudas, UUID pedidoId) {
+	}
+
+	/** Comprobante que puede ser de la misma compra. */
+	public record Parecido(TipoComprobante tipo, String numero, LocalDate fecha) {
 	}
 
 	/** Insumo para elegir, con su costo vigente y la fecha de su última factura confirmada. */
@@ -61,7 +66,7 @@ public class RepositorioRevision {
 				       c.ruta_archivo, c.created_at, t.resultado ->> 'proveedor' as proveedor_leido,
 				       t.resultado ->> 'cuit' as cuit_leido, cast(t.resultado ->> 'impuestos' as numeric) as impuestos,
 				       array(select jsonb_array_elements_text(coalesce(t.resultado -> 'dudas', '[]'))) as dudas,
-				       c.origen = 'MANUAL' or c.estado = 'CON_ERROR' as a_mano
+				       c.origen = 'MANUAL' or c.estado = 'CON_ERROR' as a_mano, c.pedido_id
 				from public.comprobantes c left join public.tareas_ocr t on t.id = c.tarea_ocr_id
 				where c.negocio_id = :negocio and c.id = :id""")
 			.param("negocio", negocioId)
@@ -133,6 +138,33 @@ public class RepositorioRevision {
 			.optional();
 	}
 
+	/**
+	 * Comprobantes confirmados que pueden ser de la misma compra: del mismo proveedor, del otro tipo, con fecha a
+	 * no más de {@code dias} y que sumaron stock de alguno de estos insumos (IN-4). Del más nuevo al más viejo.
+	 */
+	public List<Parecido> parecidos(UUID negocioId, DatosGuardados d, Set<UUID> insumos, int dias) {
+		if (insumos.isEmpty()) {
+			return List.of();
+		}
+		return jdbc.sql("""
+				select c.tipo, c.numero_comprobante, c.fecha_emision from public.comprobantes c
+				where c.negocio_id = :negocio and c.proveedor_id = :proveedor and c.tipo <> :tipo
+				and c.estado = 'CONFIRMADO' and abs(c.fecha_emision - :fecha) <= :dias
+				and exists (select 1 from public.movimientos_stock m
+				    where m.negocio_id = c.negocio_id and m.comprobante_id = c.id and m.ingrediente_id in (:insumos)
+				    and m.tipo_movimiento = 'ENTRADA_COMPRA')
+				order by c.fecha_emision desc, c.id""")
+			.param("negocio", negocioId)
+			.param("proveedor", d.proveedorId())
+			.param("tipo", d.tipo().name())
+			.param("fecha", d.fecha())
+			.param("dias", dias)
+			.param("insumos", insumos)
+			.query((rs, n) -> new Parecido(TipoComprobante.valueOf(rs.getString("tipo")),
+					rs.getString("numero_comprobante"), rs.getObject("fecha_emision", LocalDate.class)))
+			.list();
+	}
+
 	/** Comprobante vacío, sin archivo ni tarea de lectura (ID-4). */
 	public UUID insertarManual(UUID negocioId, TipoComprobante tipo) {
 		return jdbc.sql("""
@@ -153,6 +185,7 @@ public class RepositorioRevision {
 				update public.comprobantes
 				set tipo = :tipo, proveedor_id = cast(:proveedor as uuid), numero_comprobante = :numero,
 				    fecha_emision = cast(:fecha as date), monto_total = :total, estado = 'POR_REVISAR',
+				    pedido_id = cast(:pedido as uuid),
 				    origen = case when estado = 'CON_ERROR' then 'MANUAL' else origen end
 				where negocio_id = :negocio and id = :id""")
 			.param("negocio", negocioId)
@@ -162,6 +195,7 @@ public class RepositorioRevision {
 			.param("numero", d.numero())
 			.param("fecha", d.fecha())
 			.param("total", d.total())
+			.param("pedido", d.pedidoId())
 			.update();
 		jdbc.sql("""
 				update public.tareas_ocr
@@ -234,7 +268,8 @@ public class RepositorioRevision {
 				rs.getBigDecimal("monto_total"), rs.getString("ruta_archivo"),
 				rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("proveedor_leido"),
 				rs.getString("cuit_leido"), rs.getBigDecimal("impuestos"),
-				List.of((String[]) rs.getArray("dudas").getArray()), rs.getBoolean("a_mano"));
+				List.of((String[]) rs.getArray("dudas").getArray()), rs.getBoolean("a_mano"),
+				rs.getObject("pedido_id", UUID.class));
 	}
 
 }

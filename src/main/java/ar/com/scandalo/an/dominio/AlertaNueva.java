@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import ar.com.scandalo.in.dominio.CostosCambiados.Cambio;
+import ar.com.scandalo.in.dominio.StockCambiado;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.pc.dominio.Margen;
 import ar.com.scandalo.pc.dominio.Plato;
@@ -67,10 +68,33 @@ public record AlertaNueva(TipoAlerta tipo, Severidad severidad, UUID entidadId, 
 						numero("0.##", objetivo))));
 	}
 
+	/** Insumo debajo de su mínimo. Vacío si llega, si no tiene mínimo o si nunca se registró su stock. */
+	public static Optional<AlertaNueva> porStock(StockCambiado.Estado e) {
+		if (!e.bajo()) {
+			return Optional.empty();
+		}
+		String hay = cantidad(e.stock(), e.unidad());
+		String mensaje = "%s y el mínimo es %s.".formatted(
+				e.stock().signum() < 0 ? "El stock quedó en " + hay
+						: (e.stock().compareTo(BigDecimal.ONE) == 0 ? "Queda " : "Quedan ") + hay,
+				cantidad(e.minimo(), e.unidad()));
+		String titulo = "Stock bajo: ";
+		return Optional.of(new AlertaNueva(TipoAlerta.STOCK_BAJO, Severidad.WARNING, e.insumoId(),
+				titulo + recortar(e.nombre(), LARGO_TITULO - titulo.length()), mensaje));
+	}
+
+	private static String cantidad(BigDecimal valor, Unidad unidad) {
+		boolean varias = unidad == Unidad.UNIDAD && valor.abs().compareTo(BigDecimal.ONE) != 0;
+		return numero("#,##0.###", valor) + " " + (varias ? "unidades" : nombre(unidad));
+	}
+
 	/** Recorta el nombre si el título no entra en su columna. */
 	private static String titulo(String nombre, String resto) {
-		int lugar = LARGO_TITULO - resto.length();
-		return (nombre.length() > lugar ? nombre.substring(0, lugar - 1).strip() + "…" : nombre) + resto;
+		return recortar(nombre, LARGO_TITULO - resto.length()) + resto;
+	}
+
+	private static String recortar(String nombre, int lugar) {
+		return nombre.length() > lugar ? nombre.substring(0, lugar - 1).strip() + "…" : nombre;
 	}
 
 	private static String pesos(BigDecimal monto) {

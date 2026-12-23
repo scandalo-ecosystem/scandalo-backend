@@ -199,7 +199,7 @@ class IngredientesIntegracionTest {
 		UUID conPrecio = insumo("Harina", "DESPENSA", "980");
 		UUID enReceta = insumo("Orégano", "DESPENSA", "null");
 		plato("Pizza", enReceta);
-		String fija = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta.";
+		String fija = "No se puede cambiar la unidad porque el insumo ya tiene precios o está en una receta o en un pedido.";
 
 		assertThat(editar(libre, "{\"nombre\": \"Sal\", \"unidad\": \"G\"}")).hasStatus(204);
 		esError(editar(conPrecio, "{\"nombre\": \"Harina\", \"unidad\": \"UNIDAD\", \"precio\": 980}"), 409, fija);
@@ -304,7 +304,7 @@ class IngredientesIntegracionTest {
 		rol("COCINERO");
 
 		assertThat(ver("")).hasStatusOk().bodyJson().extractingPath("$.insumos[0]").asMap()
-			.containsOnlyKeys("id", "nombre", "categoria", "unidad");
+			.containsOnlyKeys("id", "nombre", "categoria", "unidad", "stock");
 		assertThat(crear("{\"nombre\": \"Ajo\", \"unidad\": \"KG\"}")).hasStatus(403);
 		assertThat(editar(sal, "{\"nombre\": \"Ajo\", \"unidad\": \"KG\", \"precio\": 1}")).hasStatus(403);
 		assertThat(borrar(sal)).hasStatus(403);

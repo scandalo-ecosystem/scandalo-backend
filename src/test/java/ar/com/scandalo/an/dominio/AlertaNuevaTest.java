@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.in.dominio.CostosCambiados.Cambio;
+import ar.com.scandalo.in.dominio.StockCambiado;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.pc.dominio.CategoriaPlato;
 import ar.com.scandalo.pc.dominio.Escandallo;
@@ -60,6 +61,22 @@ class AlertaNuevaTest {
 	void cp094a096MargenEnRiesgo(String costo, Severidad esperada) {
 		assertThat(AlertaNueva.porMargen(plato("Pizza", true, costo, "10000", "65")).map(AlertaNueva::severidad))
 			.isEqualTo(java.util.Optional.ofNullable(esperada));
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = { "KG | 4.000 | 10 | Quedan 4 kg y el mínimo es 10 kg.",
+			"KG | 9.999 | 10 | Quedan 9,999 kg y el mínimo es 10 kg.",
+			"UNIDAD | 1 | 12 | Queda 1 unidad y el mínimo es 12 unidades.",
+			"UNIDAD | 0 | 1 | Quedan 0 unidades y el mínimo es 1 unidad.",
+			"KG | -2 | 10 | El stock quedó en -2 kg y el mínimo es 10 kg.", "KG | 10 | 10 |", "KG | | 10 |", "KG | 4 | |" })
+	void an1StockDebajoDelMinimo(Unidad unidad, BigDecimal stock, BigDecimal minimo, String mensaje) {
+		var alerta = AlertaNueva
+			.porStock(new StockCambiado.Estado(UUID.randomUUID(), "Queso mozzarella", unidad, stock, minimo));
+		assertThat(alerta.map(AlertaNueva::mensaje)).isEqualTo(java.util.Optional.ofNullable(mensaje));
+		alerta.ifPresent(a -> {
+			assertThat(a.titulo()).isEqualTo("Stock bajo: Queso mozzarella");
+			assertThat(a.severidad()).isEqualTo(Severidad.WARNING);
+		});
 	}
 
 	@Test

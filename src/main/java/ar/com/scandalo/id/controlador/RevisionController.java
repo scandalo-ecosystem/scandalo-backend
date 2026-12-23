@@ -46,7 +46,7 @@ public class RevisionController {
 	public record ComprobantePorRevisar(TipoComprobante tipo, Origen origen, Instant cargado, UUID proveedorId,
 			String proveedorLeido, String cuitLeido, ProveedorInactivo inactivo, String numero, LocalDate fecha,
 			BigDecimal total, BigDecimal impuestos, List<String> dudas, LocalDate repetido, List<Item> items,
-			List<InsumoVinculable> insumos, boolean aMano) {
+			List<InsumoVinculable> insumos, boolean aMano, UUID pedidoId) {
 	}
 
 	public record Creado(UUID id) {
@@ -87,7 +87,7 @@ public class RevisionController {
 				e.proveedorLeido(), e.cuitLeido(),
 				r.inactivo() == null ? null : new ProveedorInactivo(r.inactivo().id(), r.inactivo().razonSocial()),
 				e.numero(), e.fecha(), e.total(), e.impuestos(), e.dudas(), r.repetido(),
-				r.items().stream().map(RevisionController::para).toList(), r.insumos(), e.aMano());
+				r.items().stream().map(RevisionController::para).toList(), r.insumos(), e.aMano(), e.pedidoId());
 	}
 
 	@PutMapping("/comprobantes/{id}")

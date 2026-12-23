@@ -3,7 +3,10 @@ package ar.com.scandalo.pc.dominio;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * Costo de una receta y precio que respeta el margen objetivo (PC-3). Las cuentas van sin redondear
@@ -45,6 +48,19 @@ public record Escandallo(Integer porciones, BigDecimal margenObjetivo, List<Item
 	private BigDecimal costoExacto() {
 		return items.isEmpty() || items.stream().anyMatch(i -> i.costoExacto() == null) ? null
 				: items.stream().map(ItemReceta::costoExacto).reduce(BigDecimal.ZERO, BigDecimal::add);
+	}
+
+	/**
+	 * Cuánto usan esas porciones de cada insumo, en la unidad del insumo: la cantidad bruta, con 3 decimales
+	 * recién al final (IN-5, IN-7).
+	 */
+	public Map<UUID, BigDecimal> consumo(int vendidas) {
+		Map<UUID, BigDecimal> total = new LinkedHashMap<>();
+		items.forEach(i -> total.merge(i.insumo().id(),
+				i.unidad().convertir(i.cantidad(), i.insumo().unidad()).multiply(BigDecimal.valueOf(vendidas)),
+				BigDecimal::add));
+		total.replaceAll((id, t) -> t.divide(BigDecimal.valueOf(porciones), 3, RoundingMode.HALF_UP));
+		return total;
 	}
 
 	private BigDecimal porcionExacta() {

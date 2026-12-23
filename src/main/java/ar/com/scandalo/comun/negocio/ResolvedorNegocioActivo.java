@@ -1,5 +1,6 @@
 package ar.com.scandalo.comun.negocio;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -23,6 +24,9 @@ public class ResolvedorNegocioActivo implements HandlerMethodArgumentResolver {
 
 	public static final String NEGOCIO_AJENO = "No tenés acceso a este negocio.";
 
+	/** Detalle del 403: la web vuelve a pedir la lista de negocios (CU-05, S-2). */
+	public static final String SIN_ACCESO = "sin_acceso";
+
 	private final Supplier<RepositorioMembresias> membresias;
 
 	public ResolvedorNegocioActivo(Supplier<RepositorioMembresias> membresias) {
@@ -40,7 +44,7 @@ public class ResolvedorNegocioActivo implements HandlerMethodArgumentResolver {
 		UUID negocio = leer(solicitud.getHeader(NegocioActivo.CABECERA));
 		Jwt jwt = (Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 		return membresias.get().buscar(UUID.fromString(jwt.getSubject()), negocio)
-			.orElseThrow(() -> new ErrorDeNegocio(403, NEGOCIO_AJENO));
+			.orElseThrow(() -> new ErrorDeNegocio(403, NEGOCIO_AJENO, List.of(SIN_ACCESO)));
 	}
 
 	private static UUID leer(String valor) {

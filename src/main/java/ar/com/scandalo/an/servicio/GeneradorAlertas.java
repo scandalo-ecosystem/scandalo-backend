@@ -14,18 +14,21 @@ import ar.com.scandalo.an.dominio.AlertaNueva;
 import ar.com.scandalo.an.dominio.TipoAlerta;
 import ar.com.scandalo.an.repositorio.RepositorioAlertas;
 import ar.com.scandalo.an.repositorio.RepositorioAlertas.Configuracion;
+import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.id.dominio.ComprobanteEliminado;
 import ar.com.scandalo.id.dominio.ComprobanteResuelto;
 import ar.com.scandalo.in.dominio.CostosCambiados;
 import ar.com.scandalo.in.dominio.CostosCambiados.Cambio;
 import ar.com.scandalo.in.dominio.CostosCambiados.Motivo;
 import ar.com.scandalo.in.dominio.InsumoEliminado;
+import ar.com.scandalo.in.dominio.StockCambiado;
 import ar.com.scandalo.pc.dominio.MargenesCambiados;
 import ar.com.scandalo.pc.dominio.Plato;
 import ar.com.scandalo.pc.dominio.PlatoEliminado;
+import ar.com.scandalo.sg.dominio.PlanCambiado;
 
 /**
- * Crea, actualiza y cierra alertas cuando cambia un costo o un margen, en la misma transacción (Observador,
+ * Crea, actualiza y cierra alertas cuando cambia un costo, un margen o el stock, en la misma transacción (Observador,
  * CU-26, AN-1).
  */
 @Service
@@ -77,6 +80,28 @@ public class GeneradorAlertas {
 		alertas.cerrar(evento.negocioId(), TipoAlerta.MARGEN_EN_RIESGO, bien);
 		if (!enRiesgo.isEmpty() && alertas.configuracion(evento.negocioId()).margen()) {
 			alertas.guardar(evento.negocioId(), enRiesgo, false);
+		}
+	}
+
+	/** Al llegar al mínimo se cierra; si sigue bajo, se actualiza sin volver a avisar. */
+	@EventListener
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void revisarStock(StockCambiado evento) {
+		UUID n = evento.negocioId();
+		alertas.cerrar(n, TipoAlerta.STOCK_BAJO,
+				evento.insumos().stream().filter(e -> !e.bajo()).map(StockCambiado.Estado::insumoId).toList());
+		List<AlertaNueva> bajos = evento.insumos().stream().flatMap(e -> AlertaNueva.porStock(e).stream()).toList();
+		if (!bajos.isEmpty() && alertas.configuracion(n).stock()) {
+			alertas.guardar(n, bajos, false);
+		}
+	}
+
+	/** El stock es del plan avanzado: en el básico no queda nada que atender (SG-8). */
+	@EventListener
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void cerrarStock(PlanCambiado evento) {
+		if (evento.plan() == Plan.BASICO) {
+			alertas.cerrarTodas(evento.negocioId(), TipoAlerta.STOCK_BAJO);
 		}
 	}
 
