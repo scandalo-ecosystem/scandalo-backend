@@ -38,6 +38,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
+import com.jayway.jsonpath.JsonPath;
+
 import ar.com.scandalo.TestcontainersConfiguration;
 import ar.com.scandalo.comun.archivos.AlmacenArchivos;
 import ar.com.scandalo.comun.archivos.AlmacenArchivos.Bucket;
@@ -55,7 +57,7 @@ import ar.com.scandalo.sg.repositorio.RepositorioNegocios;
 import ar.com.scandalo.sg.repositorio.RepositorioNegocios.NuevoNegocio;
 import ar.com.scandalo.sg.repositorio.RepositorioUsuarios;
 
-/** Platos de punta a punta, con PostgreSQL y Storage simulado (CU-21, PC-1, PC-2, PC-3, CP-07, CP-08, CP-12). */
+/** Platos de punta a punta, con PostgreSQL y Storage simulado (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5, CP-07, CP-08, CP-12). */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -337,6 +339,7 @@ class PlatosIntegracionTest {
 		UUID propio = creado(plato("Guiso", ""));
 
 		for (MvcTestResult r : List.of(ver("/" + ajeno), pedir(HttpMethod.PUT, "/" + ajeno, plato("X", "")),
+				cambiarPrecio(ajeno, "100"),
 				pedir(HttpMethod.DELETE, "/" + ajeno, ""), pedir(HttpMethod.POST, "/" + ajeno + "/duplicar", ""),
 				pedir(HttpMethod.DELETE, "/" + ajeno + "/foto", ""), foto(ajeno, "\u00FF\u00D8\u00FF", 100),
 				crear(plato("X", "", item(insumoAjeno, "1", "KG", "0"))),
@@ -402,6 +405,145 @@ class PlatosIntegracionTest {
 		assertThat(costosGuardados(id)).containsExactly("8000.00", "6000.00");
 	}
 
+	private MvcTestResult cambiarPrecio(UUID plato, String precio) {
+		return pedir(HttpMethod.PUT, "/" + plato + "/precio-carta", "{\"precio\": " + precio + "}");
+	}
+
+	private UUID conPrecio(String nombre, String costo, String precio) {
+		UUID id = creado(plato(nombre, "", item(insumo("Insumo de " + nombre, Unidad.KG, costo), "1", "KG", "0")));
+		assertThat(cambiarPrecio(id, precio)).hasStatusOk();
+		return id;
+	}
+
+	private List<String> historial(UUID plato) {
+		return jdbc.sql("""
+				select concat_ws(' ', costo_porcion, precio_carta, margen_real_pct)
+				from public.historial_costos_plato where plato_id = :p order by fecha_registro""")
+			.param("p", plato)
+			.query(String.class)
+			.list();
+	}
+
+	@Test
+	void cp083y4FijarElPrecioMuestraElMargen() {
+		UUID id = conPrecio("Milanesa", "3820", "12500");
+
+		assertThat(ver("/" + id)).bodyJson().isLenientlyEqualTo("""
+				{"precioCarta": 12500.00, "margen": {"real": 69.44, "foodCost": 30.56, "nivel": "EN_RANGO"}}""");
+		assertThat(ver("/" + id)).bodyJson().extractingPath("$.precioDesde").isNotNull();
+		assertThat(ver("")).bodyJson().isLenientlyEqualTo("""
+				{"platos": [{"precioCarta": 12500.00, "margen": {"real": 69.44, "nivel": "EN_RANGO"}}]}""");
+		assertThat(cambiarPrecio(id, "13500")).bodyJson().isLenientlyEqualTo("""
+				{"precioCarta": 13500.00, "margen": {"real": 71.70, "foodCost": 28.30}}""");
+	}
+
+	@Test
+	void cp084SimularNoGuarda() {
+		UUID id = conPrecio("Milanesa", "3820", "12500");
+		String receta = "\"porciones\": 1, \"margenObjetivo\": 65, \"items\": ["
+				+ item(insumo("Carne", Unidad.KG, "3820"), "1", "KG", "0") + "]";
+
+		assertThat(pedir(HttpMethod.POST, "/calculo",
+				"{" + receta + ", \"precioCarta\": 12500, \"precioNuevo\": 13500}"))
+			.hasStatusOk()
+			.bodyJson()
+			.isLenientlyEqualTo("""
+					{"costo": 3820.00, "margen": {"real": 69.44, "foodCost": 30.56},
+					 "simulado": {"real": 71.70, "foodCost": 28.30, "nivel": "EN_RANGO"}, "diferencia": 2.26}""");
+		assertThat(pedir(HttpMethod.POST, "/calculo", "{" + receta + ", \"precioNuevo\": 13500}")).bodyJson()
+			.isLenientlyEqualTo("{\"margen\": null, \"simulado\": {\"real\": 71.70}, \"diferencia\": null}");
+		assertThat(ver("/" + id)).bodyJson().extractingPath("$.precioCarta").isEqualTo(12500.00);
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "0", "-1", "0.004", "null" })
+	void pc5RechazaPreciosQueNoSonMayoresQueCero(String precio) {
+		UUID id = creado(plato("Flan", ""));
+
+		esError(cambiarPrecio(id, precio), 400, "El precio tiene que ser mayor que cero.");
+		assertThat(cambiarPrecio(id, "1e999999999")).hasStatus(400);
+		assertThat(ver("/" + id)).bodyJson().extractingPath("$.precioCarta").isNull();
+	}
+
+	@Test
+	void pc5SoloElDuenoFijaElPrecio() {
+		UUID id = conPrecio("Milanesa", "3820", "12500");
+
+		rol("ENCARGADO");
+		assertThat(cambiarPrecio(id, "13500")).hasStatus(403);
+		assertThat(ver("/" + id)).bodyJson().isLenientlyEqualTo("""
+				{"precioCarta": 12500.00, "margen": {"real": 69.44}}""");
+		assertThat(ver("/margenes")).hasStatusOk();
+		rol("COCINERO");
+		assertThat(ver("/margenes")).hasStatus(403);
+		assertThat(cambiarPrecio(id, "13500")).hasStatus(403);
+	}
+
+	@Test
+	void pc5GuardarLaRecetaNoTocaElPrecioYElHistorialSumaSoloLosCambios() {
+		UUID carne = insumo("Carne", Unidad.KG, "1000");
+		UUID id = creado(plato("Bife", "", item(carne, "1", "KG", "0")));
+		cambiarPrecio(id, "4000");
+		cambiarPrecio(id, "4000.00");
+		jdbc.sql("update public.platos set precio_carta_at = '2026-01-02T12:00:00Z' where id = :id")
+			.param("id", id)
+			.update();
+
+		rol("ENCARGADO");
+		assertThat(pedir(HttpMethod.PUT, "/" + id, plato("Bife", "", item(carne, "2", "KG", "0")))).bodyJson()
+			.isLenientlyEqualTo("""
+					{"precioCarta": 4000.00, "precioDesde": "2026-01-02T12:00:00Z",
+					 "margen": {"real": 50.00, "nivel": "CRITICO"}}""");
+		assertThat(historial(id)).containsExactly("1000.00", "1000.00 4000.00 75.00", "2000.00 4000.00 50.00");
+	}
+
+	@Test
+	void pc5PrecioSinCostoYPrecioMenorQueElCosto() {
+		UUID flan = creado(plato("Flan", ""));
+		assertThat(cambiarPrecio(flan, "800")).bodyJson().isLenientlyEqualTo("""
+				{"precioCarta": 800.00, "margen": null}""");
+		assertThat(historial(flan)).isEmpty();
+
+		UUID promo = conPrecio("Promo", "1000", "800");
+		assertThat(ver("/" + promo)).bodyJson().extractingPath("$.margen.real").isEqualTo(-25.00);
+		// El margen real no entra en su columna: se guarda el tope.
+		assertThat(cambiarPrecio(promo, "1")).bodyJson().extractingPath("$.margen.real").isEqualTo(-99900.00);
+		assertThat(historial(promo)).last().isEqualTo("1000.00 1.00 -999.99");
+	}
+
+	private List<String> nombres(String uri, String camino) {
+		MvcTestResult r = ver(uri);
+		assertThat(r).hasStatusOk();
+		return JsonPath.read(new String(r.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8), camino);
+	}
+
+	@Test
+	void pc5PlatosConMenorYMayorMargen() {
+		assertThat(nombres("/margenes", "$..nombre")).isEmpty();
+		for (int i = 1; i <= 3; i++) {
+			conPrecio("Plato " + i, i + "00", "1000");
+		}
+		assertThat(nombres("/margenes", "$.menores[*].nombre")).containsExactly("Plato 3", "Plato 2");
+		assertThat(nombres("/margenes", "$.mayores[*].nombre")).containsExactly("Plato 1");
+
+		for (int i = 4; i <= 8; i++) {
+			conPrecio("Plato " + i, i + "00", "1000");
+		}
+		creado(plato("Sin precio", "", item(insumo("Sal", Unidad.KG, "1"), "1", "KG", "0")));
+		cambiarPrecio(creado(plato("Sin costo", "")), "1000");
+		jdbc.sql("update public.platos set activo = false where nombre = 'Plato 8' and negocio_id = :n")
+			.param("n", resto)
+			.update();
+
+		assertThat(nombres("/margenes", "$.menores[*].nombre")).containsExactly("Plato 7", "Plato 6", "Plato 5");
+		assertThat(nombres("/margenes", "$.mayores[*].nombre")).containsExactly("Plato 1", "Plato 2", "Plato 3");
+		assertThat(nombres("?activo=true&orden=margen_asc&tamano=3", "$.platos[*].nombre"))
+			.containsExactly("Plato 7", "Plato 6", "Plato 5");
+		assertThat(ver("?activo=true&orden=margen_desc")).bodyJson().extractingPath("$.total").isEqualTo(7);
+		assertThat(nombres("?orden=margen_desc", "$.platos[*].nombre")).startsWith("Plato 1", "Plato 2");
+		assertThat(ver("?orden=otro")).hasStatus(400);
+	}
+
 	@Test
 	void pc1UnPlatoInactivoConservaTodoYSeFiltra() {
 		UUID carne = insumo("Carne", Unidad.KG, "8000");
@@ -430,11 +572,12 @@ class PlatosIntegracionTest {
 		UUID original = creado(plato("Milanesa napolitana", "\"margenObjetivo\": 70, \"activo\": false,",
 				item(carne, "200", "G", "5")));
 		foto(original, "\u00FF\u00D8\u00FF", 100);
+		cambiarPrecio(original, "9000");
 
 		MvcTestResult copia = pedir(HttpMethod.POST, "/" + original + "/duplicar", "");
 		assertThat(copia).hasStatus(201).bodyJson().isLenientlyEqualTo("""
 				{"nombre": "Milanesa napolitana (copia)", "categoria": "PRINCIPALES", "activo": true, "foto": null,
-				 "margenObjetivo": 70.00,
+				 "margenObjetivo": 70.00, "precioCarta": null, "precioDesde": null,
 				 "costos": {"costo": 1600.00, "items": [{"nombre": "Carne", "cantidad": 200.000, "unidad": "G",
 				   "merma": 5.00}]}}""");
 		assertThat(pedir(HttpMethod.POST, "/" + original + "/duplicar", "")).bodyJson()

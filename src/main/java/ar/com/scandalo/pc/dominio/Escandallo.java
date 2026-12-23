@@ -30,6 +30,11 @@ public record Escandallo(Integer porciones, BigDecimal margenObjetivo, List<Item
 				: redondear(porcion.divide(BigDecimal.ONE.subtract(margenObjetivo.movePointLeft(2)), PRECISION));
 	}
 
+	/** Lo que dejaría a ese precio de carta, o null si falta el costo o el precio. */
+	public Margen margen(BigDecimal precioCarta) {
+		return Margen.de(porcionExacta(), precioCarta, margenObjetivo);
+	}
+
 	/** Porcentaje del costo que se lleva un ítem, con un decimal, o null si no hay costo. */
 	public BigDecimal peso(ItemReceta item) {
 		BigDecimal total = costoExacto();

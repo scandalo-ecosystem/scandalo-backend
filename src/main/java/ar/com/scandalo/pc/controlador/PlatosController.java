@@ -1,10 +1,12 @@
 package ar.com.scandalo.pc.controlador;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -19,11 +21,14 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.pc.dominio.CategoriaPlato;
 import ar.com.scandalo.pc.dominio.Escandallo;
 import ar.com.scandalo.pc.dominio.ItemReceta;
+import ar.com.scandalo.pc.dominio.Margen;
 import ar.com.scandalo.pc.dominio.Plato;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Tarjeta;
 import ar.com.scandalo.pc.servicio.ServicioFotos;
@@ -32,15 +37,22 @@ import ar.com.scandalo.pc.servicio.ServicioPlatos.Consulta;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.DatosCalculo;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.DatosPlato;
 
-/** Pantallas Menú y Escandallo (CU-21, PC-1, PC-2, PC-3). */
+/** Pantallas Menú y Escandallo (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5). */
 @RestController
 public class PlatosController {
 
+	/** {@code margen} es null si falta el costo o el precio de carta. */
 	public record PlatoListado(UUID id, String nombre, CategoriaPlato categoria, boolean activo, String foto,
-			BigDecimal costoPorPorcion, boolean conReceta) {
+			BigDecimal costoPorPorcion, boolean conReceta, BigDecimal precioCarta, Margen margen) {
 	}
 
 	public record PaginaPlatos(List<PlatoListado> platos, int total) {
+	}
+
+	public record Destacado(UUID id, String nombre, String foto, Margen margen) {
+	}
+
+	public record PanelesDeMargen(List<Destacado> menores, List<Destacado> mayores) {
 	}
 
 	/** {@code precio} es el costo vigente por {@code unidadInsumo}; null si el insumo no tiene. */
@@ -54,8 +66,17 @@ public class PlatosController {
 			List<ItemCosteado> items) {
 	}
 
+	/** {@code diferencia} va en puntos de margen, contra el precio vigente. */
+	public record CostosSimulados(@JsonUnwrapped Costos costos, Margen margen, Margen simulado,
+			BigDecimal diferencia) {
+	}
+
+	public record PrecioCarta(BigDecimal precio) {
+	}
+
 	public record PlatoDetalle(UUID id, String nombre, CategoriaPlato categoria, boolean activo, String foto,
-			int porciones, BigDecimal margenObjetivo, Costos costos) {
+			int porciones, BigDecimal margenObjetivo, Costos costos, BigDecimal precioCarta, Instant precioDesde,
+			Margen margen) {
 	}
 
 	public record Foto(String foto) {
@@ -73,15 +94,31 @@ public class PlatosController {
 	@GetMapping("/platos")
 	public PaginaPlatos listar(NegocioActivo negocio, @RequestParam(defaultValue = "") String buscar,
 			@RequestParam(defaultValue = "") String categoria, @RequestParam(required = false) Boolean activo,
+			@RequestParam(defaultValue = "") String orden,
 			@RequestParam(defaultValue = "1") int pagina, @RequestParam(defaultValue = "8") int tamano) {
-		ServicioPlatos.Pagina p = platos.listar(negocio, new Consulta(buscar, categoria, activo, pagina, tamano));
-		Map<String, String> enlaces = fotos
-			.enlaces(p.platos().stream().map(Tarjeta::rutaFoto).filter(Objects::nonNull).toList());
+		ServicioPlatos.Pagina p = platos.listar(negocio,
+				new Consulta(buscar, categoria, activo, orden, pagina, tamano));
+		Map<String, String> enlaces = enlaces(p.platos());
 		return new PaginaPlatos(p.platos()
 			.stream()
 			.map(t -> new PlatoListado(t.id(), t.nombre(), t.categoria(), t.activo(), enlace(enlaces, t.rutaFoto()),
-					t.costoPorPorcion(), t.conReceta()))
+					t.costoPorPorcion(), t.conReceta(), t.precioCarta(), t.margen()))
 			.toList(), p.total());
+	}
+
+	@GetMapping("/platos/margenes")
+	public PanelesDeMargen margenes(NegocioActivo negocio) {
+		ServicioPlatos.Destacados d = platos.destacados(negocio);
+		Map<String, String> enlaces = enlaces(
+				Stream.concat(d.menores().stream(), d.mayores().stream()).toList());
+		return new PanelesDeMargen(destacados(d.menores(), enlaces), destacados(d.mayores(), enlaces));
+	}
+
+	/** Fija el precio de carta: solo el Dueño (CU-23). */
+	@PutMapping("/platos/{id}/precio-carta")
+	public PlatoDetalle cambiarPrecio(NegocioActivo negocio, @PathVariable UUID id, @RequestBody PrecioCarta datos) {
+		platos.cambiarPrecio(negocio, id, datos.precio());
+		return ver(negocio, id);
 	}
 
 	@GetMapping("/platos/{id}")
@@ -91,8 +128,9 @@ public class PlatosController {
 
 	/** Costos de la receta que se está cargando, sin guardar nada. */
 	@PostMapping("/platos/calculo")
-	public Costos calcular(NegocioActivo negocio, @RequestBody DatosCalculo datos) {
-		return costos(platos.calcular(negocio, datos));
+	public CostosSimulados calcular(NegocioActivo negocio, @RequestBody DatosCalculo datos) {
+		ServicioPlatos.Calculo c = platos.calcular(negocio, datos);
+		return new CostosSimulados(costos(c.escandallo()), c.vigente(), c.simulado(), c.diferencia());
 	}
 
 	@PostMapping("/platos")
@@ -135,7 +173,7 @@ public class PlatosController {
 		Escandallo e = p.escandallo();
 		Map<String, String> enlaces = fotos.enlaces(p.rutaFoto() == null ? List.of() : List.of(p.rutaFoto()));
 		return new PlatoDetalle(p.id(), p.nombre(), p.categoria(), p.activo(), enlace(enlaces, p.rutaFoto()),
-				e.porciones(), e.margenObjetivo(), costos(e));
+				e.porciones(), e.margenObjetivo(), costos(e), p.precioCarta(), p.precioDesde(), p.margen());
 	}
 
 	private static Costos costos(Escandallo e) {
@@ -146,6 +184,16 @@ public class PlatosController {
 	private static ItemCosteado item(Escandallo e, ItemReceta i) {
 		return new ItemCosteado(i.insumo().id(), i.insumo().nombre(), i.insumo().unidad(), i.insumo().precio(),
 				i.cantidad(), i.unidad(), i.merma(), i.cantidadNeta(), i.costo(), e.peso(i));
+	}
+
+	private Map<String, String> enlaces(List<Tarjeta> platos) {
+		return fotos.enlaces(platos.stream().map(Tarjeta::rutaFoto).filter(Objects::nonNull).toList());
+	}
+
+	private static List<Destacado> destacados(List<Tarjeta> platos, Map<String, String> enlaces) {
+		return platos.stream()
+			.map(t -> new Destacado(t.id(), t.nombre(), enlace(enlaces, t.rutaFoto()), t.margen()))
+			.toList();
 	}
 
 	private static String enlace(Map<String, String> enlaces, String ruta) {

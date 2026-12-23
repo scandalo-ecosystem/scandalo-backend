@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -26,12 +27,14 @@ import ar.com.scandalo.pc.dominio.CategoriaPlato;
 import ar.com.scandalo.pc.dominio.Escandallo;
 import ar.com.scandalo.pc.dominio.InsumoUsado;
 import ar.com.scandalo.pc.dominio.ItemReceta;
+import ar.com.scandalo.pc.dominio.Margen;
 import ar.com.scandalo.pc.dominio.Plato;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Filtro;
+import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Orden;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Tarjeta;
 
-/** Platos y su escandallo (CU-21, PC-1, PC-2, PC-3). */
+/** Platos, su escandallo (CU-21, PC-1, PC-2, PC-3) y su precio de carta (CU-23, PC-5). */
 @Service
 public class ServicioPlatos {
 
@@ -49,6 +52,8 @@ public class ServicioPlatos {
 
 	public static final String MERMA_INVALIDA = "La merma tiene que estar entre 0% y 99%.";
 
+	public static final String PRECIO_INVALIDO = "El precio tiene que ser mayor que cero.";
+
 	public static final String CON_VENTAS = "No se puede eliminar porque tiene ventas registradas. Podés marcarlo como inactivo.";
 
 	/** Margen de un plato nuevo si el Dueño no eligió otro. */
@@ -60,6 +65,9 @@ public class ServicioPlatos {
 
 	static final int TAMANO_MAXIMO = 200;
 
+	/** Platos en cada panel de menor y mayor margen. */
+	static final int DESTACADOS = 3;
+
 	public record DatosItem(UUID ingredienteId, BigDecimal cantidad, String unidad, BigDecimal merma) {
 	}
 
@@ -68,11 +76,20 @@ public class ServicioPlatos {
 			BigDecimal margenObjetivo, List<DatosItem> items) {
 	}
 
-	/** Receta que se está cargando: cualquier número puede faltar. */
-	public record DatosCalculo(BigDecimal porciones, BigDecimal margenObjetivo, List<DatosItem> items) {
+	/** Receta que se está cargando: cualquier número puede faltar. {@code precioNuevo} es el que se simula. */
+	public record DatosCalculo(BigDecimal porciones, BigDecimal margenObjetivo, List<DatosItem> items,
+			BigDecimal precioCarta, BigDecimal precioNuevo) {
 	}
 
-	public record Consulta(String buscar, String categoria, Boolean activo, int pagina, int tamano) {
+	/** {@code diferencia}: puntos de margen del precio simulado contra el vigente; null si falta uno. */
+	public record Calculo(Escandallo escandallo, Margen vigente, Margen simulado, BigDecimal diferencia) {
+	}
+
+	/** Cada lista empieza por su extremo. */
+	public record Destacados(List<Tarjeta> menores, List<Tarjeta> mayores) {
+	}
+
+	public record Consulta(String buscar, String categoria, Boolean activo, String orden, int pagina, int tamano) {
 	}
 
 	public record Pagina(List<Tarjeta> platos, int total) {
@@ -91,10 +108,20 @@ public class ServicioPlatos {
 			throw invalido("pagina");
 		}
 		Filtro filtro = new Filtro(limpiar(c.buscar()),
-				vacio(c.categoria()) ? null : valor(CategoriaPlato.class, c.categoria(), "categoria"), c.activo());
+				vacio(c.categoria()) ? null : valor(CategoriaPlato.class, c.categoria(), "categoria"), c.activo(),
+				vacio(c.orden()) ? Orden.NOMBRE : valor(Orden.class, c.orden().toUpperCase(Locale.ROOT), "orden"));
 		return new Pagina(
 				platos.listar(negocio.negocioId(), filtro, c.tamano(), (c.pagina() - 1L) * c.tamano()),
 				platos.contar(negocio.negocioId(), filtro));
+	}
+
+	/** Platos activos con menor y mayor margen. Si son pocos se reparten, sin repetir ninguno. */
+	@Transactional(readOnly = true)
+	public Destacados destacados(NegocioActivo negocio) {
+		negocio.exigirRol(Rol.ENCARGADO);
+		List<Tarjeta> extremos = platos.extremos(negocio.negocioId(), DESTACADOS);
+		int menores = (extremos.size() + 1) / 2;
+		return new Destacados(extremos.subList(0, menores), extremos.subList(menores, extremos.size()).reversed());
 	}
 
 	@Transactional(readOnly = true)
@@ -105,19 +132,23 @@ public class ServicioPlatos {
 
 	/** Costos de una receta sin guardarla, para mostrarlos mientras se carga (PC-2). */
 	@Transactional(readOnly = true)
-	public Escandallo calcular(NegocioActivo negocio, DatosCalculo d) {
+	public Calculo calcular(NegocioActivo negocio, DatosCalculo d) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		List<DatosItem> items = items(d.items());
 		Map<UUID, InsumoUsado> insumos = porId(platos.insumos(negocio.negocioId(), ids(items)));
-		return enRango(new Escandallo(d.porciones() == null ? null : porciones(d.porciones()),
+		Escandallo e = enRango(new Escandallo(d.porciones() == null ? null : porciones(d.porciones()),
 				d.margenObjetivo() == null ? null : margen(d.margenObjetivo()), receta(items, insumos, true)));
+		Margen vigente = e.margen(d.precioCarta() == null ? null : precio(d.precioCarta()));
+		Margen simulado = e.margen(d.precioNuevo() == null ? null : precio(d.precioNuevo()));
+		return new Calculo(e, vigente, simulado,
+				vigente == null || simulado == null ? null : simulado.real().subtract(vigente.real()));
 	}
 
 	@Transactional
 	public UUID crear(NegocioActivo negocio, DatosPlato d) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		BigDecimal margen = margenPermitido(negocio, d.margenObjetivo(), MARGEN_INICIAL);
-		Plato plato = validar(negocio, UUID.randomUUID(), d, margen, d.activo() == null || d.activo());
+		Plato plato = validar(negocio, UUID.randomUUID(), d, margen, d.activo() == null || d.activo(), null);
 		guardar(negocio, plato, true);
 		return plato.id();
 	}
@@ -130,7 +161,22 @@ public class ServicioPlatos {
 		platos.bloquearInsumos(n, ids(items(d.items())));
 		Plato actual = platos.bloquear(n, id).orElseThrow(ServicioPlatos::noExiste);
 		BigDecimal margen = margenPermitido(negocio, d.margenObjetivo(), actual.escandallo().margenObjetivo());
-		guardar(negocio, validar(negocio, id, d, margen, d.activo() == null ? actual.activo() : d.activo()), false);
+		guardar(negocio, validar(negocio, id, d, margen, d.activo() == null ? actual.activo() : d.activo(), actual),
+				false);
+	}
+
+	/** Fija el precio de carta (CU-23): solo el Dueño (tabla 6.1). El mismo precio no cambia nada. */
+	@Transactional
+	public void cambiarPrecio(NegocioActivo negocio, UUID id, BigDecimal pedido) {
+		negocio.exigirRol(Rol.DUENO);
+		BigDecimal precio = precio(pedido);
+		UUID n = negocio.negocioId();
+		Plato actual = platos.bloquear(n, id).orElseThrow(ServicioPlatos::noExiste);
+		if (actual.precioCarta() != null && precio.compareTo(actual.precioCarta()) == 0) {
+			return;
+		}
+		platos.cambiarPrecio(n, id, precio);
+		platos.registrarHistorial(n, ver(negocio, id));
 	}
 
 	/** Copia la receta, la categoría, las porciones y el margen; no la foto ni el precio de carta. */
@@ -145,7 +191,7 @@ public class ServicioPlatos {
 					.map(i -> new ItemReceta(insumos.get(i.insumo().id()), i.cantidad(), i.unidad(), i.merma()))
 					.toList());
 		Plato plato = new Plato(UUID.randomUUID(), nombreDeCopia(negocio, original.nombre()), original.categoria(),
-				true, null, enRango(copia));
+				true, null, enRango(copia), null, null);
 		guardar(negocio, plato, true);
 		return plato.id();
 	}
@@ -187,10 +233,7 @@ public class ServicioPlatos {
 			// Dos altas a la vez pasan la búsqueda previa; la restricción única frena la segunda.
 			throw repetido();
 		}
-		BigDecimal costo = plato.escandallo().costoPorPorcion();
-		if (costo != null) {
-			platos.registrarCosto(n, plato.id(), costo);
-		}
+		platos.registrarHistorial(n, plato);
 	}
 
 	/** Solo el Dueño cambia el margen objetivo (tabla 6.1). Sin margen, queda el que había. */
@@ -205,7 +248,9 @@ public class ServicioPlatos {
 		return margen;
 	}
 
-	private Plato validar(NegocioActivo negocio, UUID id, DatosPlato d, BigDecimal margen, boolean activo) {
+	/** {@code actual} es el plato que se modifica, o null si es nuevo: el precio de carta queda como estaba. */
+	private Plato validar(NegocioActivo negocio, UUID id, DatosPlato d, BigDecimal margen, boolean activo,
+			Plato actual) {
 		String nombre = limpiar(d.nombre());
 		if (nombre.isEmpty()) {
 			throw new ErrorDeNegocio(400, FALTA_NOMBRE, List.of("nombre"));
@@ -219,7 +264,8 @@ public class ServicioPlatos {
 		List<DatosItem> items = items(d.items());
 		Map<UUID, InsumoUsado> insumos = porId(platos.bloquearInsumos(negocio.negocioId(), ids(items)));
 		return new Plato(id, nombre, categoria, activo, null,
-				enRango(new Escandallo(porciones, margen, receta(items, insumos, false))));
+				enRango(new Escandallo(porciones, margen, receta(items, insumos, false))),
+				actual == null ? null : actual.precioCarta(), actual == null ? null : actual.precioDesde());
 	}
 
 	/** {@code borrador}: la cantidad puede faltar. */
@@ -288,6 +334,17 @@ public class ServicioPlatos {
 			throw new ErrorDeNegocio(400, PORCIONES_INVALIDAS, List.of("porciones"));
 		}
 		return valor.intValueExact();
+	}
+
+	private static BigDecimal precio(BigDecimal valor) {
+		if (valor == null || valor.signum() <= 0) {
+			throw new ErrorDeNegocio(400, PRECIO_INVALIDO, List.of("precio"));
+		}
+		BigDecimal precio = Decimales.monto(valor).orElseThrow(() -> invalido("precio"));
+		if (precio.signum() == 0) {
+			throw new ErrorDeNegocio(400, PRECIO_INVALIDO, List.of("precio"));
+		}
+		return precio;
 	}
 
 	private static BigDecimal margen(BigDecimal valor) {
