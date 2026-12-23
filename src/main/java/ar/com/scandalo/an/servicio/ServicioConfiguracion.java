@@ -21,8 +21,8 @@ public class ServicioConfiguracion {
 
 	private static final BigDecimal MAXIMO = BigDecimal.valueOf(100);
 
-	/** Tal como llega de la web; van los tres valores. */
-	public record Cambio(BigDecimal umbral, Boolean precio, Boolean margen) {
+	/** Tal como llega de la web; van todos los valores. */
+	public record Cambio(BigDecimal umbral, Boolean precio, Boolean margen, Boolean resumen) {
 	}
 
 	private final RepositorioAlertas alertas;
@@ -41,15 +41,15 @@ public class ServicioConfiguracion {
 	@Transactional
 	public void cambiar(NegocioActivo negocio, Cambio c) {
 		negocio.exigirRol(Rol.DUENO);
-		if (c.precio() == null || c.margen() == null) {
-			throw new ErrorDeNegocio(400, ManejadorDeErrores.DATOS_INVALIDOS, List.of("precio", "margen"));
+		if (c.precio() == null || c.margen() == null || c.resumen() == null) {
+			throw new ErrorDeNegocio(400, ManejadorDeErrores.DATOS_INVALIDOS, List.of("precio", "margen", "resumen"));
 		}
 		// Con 0%, el triple también es 0 y todo aumento sería crítico.
 		if (c.umbral() == null || c.umbral().compareTo(BigDecimal.ONE) < 0 || c.umbral().compareTo(MAXIMO) > 0
 				|| c.umbral().stripTrailingZeros().scale() > 2) {
 			throw new ErrorDeNegocio(400, UMBRAL_INVALIDO, List.of("umbral"));
 		}
-		alertas.configurar(negocio.negocioId(), new Configuracion(c.umbral(), c.precio(), c.margen()));
+		alertas.configurar(negocio.negocioId(), new Configuracion(c.umbral(), c.precio(), c.margen(), c.resumen()));
 	}
 
 }

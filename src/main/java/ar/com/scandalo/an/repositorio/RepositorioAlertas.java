@@ -22,8 +22,8 @@ import ar.com.scandalo.an.dominio.TipoAlerta;
 @Repository
 public class RepositorioAlertas {
 
-	/** Qué avisos quiere el negocio y desde qué aumento, en porcentaje (AN-4). */
-	public record Configuracion(BigDecimal umbral, boolean precio, boolean margen) {
+	/** Qué avisos quiere el negocio, desde qué aumento, en porcentaje, y si manda el resumen por correo (AN-4). */
+	public record Configuracion(BigDecimal umbral, boolean precio, boolean margen, boolean resumen) {
 	}
 
 	/** {@code tipos} son los que se pueden ver; los demás filtros en null no filtran. */
@@ -47,20 +47,23 @@ public class RepositorioAlertas {
 	}
 
 	public Configuracion configuracion(UUID negocioId) {
-		return jdbc.sql("select umbral_aumento_pct, alerta_precio, alerta_margen from public.negocios where id = :negocio")
+		return jdbc.sql("""
+				select umbral_aumento_pct, alerta_precio, alerta_margen, resumen_diario
+				from public.negocios where id = :negocio""")
 			.param("negocio", negocioId)
-			.query((rs, n) -> new Configuracion(rs.getBigDecimal(1), rs.getBoolean(2), rs.getBoolean(3)))
+			.query((rs, n) -> new Configuracion(rs.getBigDecimal(1), rs.getBoolean(2), rs.getBoolean(3), rs.getBoolean(4)))
 			.single();
 	}
 
 	public void configurar(UUID negocioId, Configuracion c) {
 		jdbc.sql("""
-				update public.negocios set umbral_aumento_pct = :umbral, alerta_precio = :precio, alerta_margen = :margen
-				where id = :negocio""")
+				update public.negocios set umbral_aumento_pct = :umbral, alerta_precio = :precio, alerta_margen = :margen,
+				    resumen_diario = :resumen where id = :negocio""")
 			.param("negocio", negocioId)
 			.param("umbral", c.umbral())
 			.param("precio", c.precio())
 			.param("margen", c.margen())
+			.param("resumen", c.resumen())
 			.update();
 	}
 

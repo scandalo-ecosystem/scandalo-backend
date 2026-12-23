@@ -302,13 +302,13 @@ class AlertasIntegracionTest {
 
 	private MvcTestResult configurar(String umbral, boolean precio, boolean margen) {
 		return pedir(HttpMethod.PUT, "/alertas/configuracion",
-				"{\"umbral\": %s, \"precio\": %s, \"margen\": %s}".formatted(umbral, precio, margen));
+				"{\"umbral\": %s, \"precio\": %s, \"margen\": %s, \"resumen\": true}".formatted(umbral, precio, margen));
 	}
 
 	@Test
 	void an4ElUmbralNuevoRigeDesdeElProximoCambio() {
 		assertThat(ver("/configuracion")).bodyJson()
-			.isLenientlyEqualTo("{\"umbral\": 5, \"precio\": true, \"margen\": true}");
+			.isLenientlyEqualTo("{\"umbral\": 5, \"precio\": true, \"margen\": true, \"resumen\": true}");
 		assertThat(configurar("10", true, false)).hasStatus(204);
 		assertThat(ver("/configuracion")).bodyJson()
 			.isLenientlyEqualTo("{\"umbral\": 10, \"precio\": true, \"margen\": false}");
