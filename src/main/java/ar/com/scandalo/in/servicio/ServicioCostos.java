@@ -6,10 +6,8 @@ import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -20,6 +18,8 @@ import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.CostosCambiados;
+import ar.com.scandalo.in.dominio.CostosCambiados.Cambio;
+import ar.com.scandalo.in.dominio.CostosCambiados.Motivo;
 import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
@@ -59,10 +59,10 @@ public class ServicioCostos {
 			.map(c -> new CambioDePrecio(c.id(), validar(c.precio())))
 			.sorted(Comparator.comparing(CambioDePrecio::id, ORDEN_DE_BLOQUEO))
 			.toList();
-		avisar(negocio.negocioId(),
+		avisar(negocio.negocioId(), Motivo.AJUSTE, null,
 				validos.stream()
-					.filter(c -> cambiar(negocio.negocioId(), c.id(), c.precio(), negocio.usuarioId()))
-					.map(CambioDePrecio::id));
+					.flatMap(c -> cambiar(negocio.negocioId(), c.id(), c.precio(), negocio.usuarioId()).stream())
+					.toList());
 	}
 
 	/**
@@ -72,19 +72,19 @@ public class ServicioCostos {
 	 */
 	@Transactional
 	public void actualizar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
-		if (cambiar(negocioId, ingredienteId, precio, usuarioId)) {
-			avisar(negocioId, Stream.of(ingredienteId));
-		}
+		avisar(negocioId, Motivo.AJUSTE, null,
+				cambiar(negocioId, ingredienteId, precio, usuarioId).stream().toList());
 	}
 
-	private boolean cambiar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
+	/** Vacío si ya tenía ese precio. */
+	private Optional<Cambio> cambiar(UUID negocioId, UUID ingredienteId, BigDecimal precio, UUID usuarioId) {
 		Ingrediente actual = ingredientes.bloquear(negocioId, ingredienteId)
 			.orElseThrow(ServicioIngredientes::noExiste);
 		if (mismo(actual.precio(), precio)) {
-			return false;
+			return Optional.empty();
 		}
 		ingredientes.registrarPrecio(negocioId, ingredienteId, precio, OrigenPrecio.AJUSTE_MANUAL, usuarioId, null);
-		return true;
+		return Optional.of(cambio(actual, precio));
 	}
 
 	/**
@@ -94,14 +94,14 @@ public class ServicioCostos {
 	@Transactional
 	public void registrarCompra(NegocioActivo negocio, Map<UUID, BigDecimal> precios, UUID comprobanteId) {
 		UUID n = negocio.negocioId();
-		List<UUID> cambian = ingredientes.buscar(n, precios.keySet())
+		List<Cambio> cambian = ingredientes.buscar(n, precios.keySet())
 			.stream()
 			.filter(i -> !mismo(i.precio(), validar(precios.get(i.id()))))
-			.map(Ingrediente::id)
+			.map(i -> cambio(i, validar(precios.get(i.id()))))
 			.toList();
 		precios.forEach((insumo, precio) -> ingredientes.registrarPrecio(n, insumo, validar(precio),
 				OrigenPrecio.FACTURA, negocio.usuarioId(), comprobanteId));
-		avisar(n, cambian.stream());
+		avisar(n, Motivo.FACTURA, comprobanteId, cambian);
 	}
 
 	/** Precios que dejó un comprobante y a cuál volvería cada insumo si se anula (ID-5). */
@@ -125,15 +125,21 @@ public class ServicioCostos {
 		ingredientes.anularPrecios(negocioId, comprobanteId);
 		List<PrecioDeCompra> cambian = precios.stream().filter(p -> !mismo(p.vigente(), p.alAnular())).toList();
 		cambian.forEach(p -> ingredientes.volverA(negocioId, p.ingredienteId(), p.alAnular()));
-		avisar(negocioId, cambian.stream().map(PrecioDeCompra::ingredienteId));
+		avisar(negocioId, Motivo.ANULACION, comprobanteId,
+				cambian.stream()
+					.map(p -> new Cambio(p.ingredienteId(), p.nombre(), p.unidad(), p.vigente(), p.alAnular()))
+					.toList());
 	}
 
 	/** Un solo aviso por operación, con todos los insumos ya bloqueados y cambiados. */
-	private void avisar(UUID negocioId, Stream<UUID> insumos) {
-		Set<UUID> cambiados = insumos.collect(Collectors.toSet());
-		if (!cambiados.isEmpty()) {
-			eventos.publishEvent(new CostosCambiados(negocioId, cambiados));
+	private void avisar(UUID negocioId, Motivo motivo, UUID comprobanteId, List<Cambio> cambios) {
+		if (!cambios.isEmpty()) {
+			eventos.publishEvent(new CostosCambiados(negocioId, motivo, comprobanteId, cambios));
 		}
+	}
+
+	private static Cambio cambio(Ingrediente antes, BigDecimal nuevo) {
+		return new Cambio(antes.id(), antes.nombre(), antes.unidad(), antes.precio(), nuevo);
 	}
 
 	/** null es sin precio. */

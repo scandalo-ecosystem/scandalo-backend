@@ -53,7 +53,8 @@ public class PlatosController {
 			BigDecimal costoPorPorcion, boolean conReceta, BigDecimal precioCarta, Margen margen) {
 	}
 
-	public record PaginaPlatos(List<PlatoListado> platos, int total) {
+	/** {@code insumo} es el nombre del insumo por el que se filtró, o null. */
+	public record PaginaPlatos(List<PlatoListado> platos, int total, String insumo) {
 	}
 
 	public record Destacado(UUID id, String nombre, String foto, Margen margen) {
@@ -128,9 +129,9 @@ public class PlatosController {
 	@GetMapping("/platos")
 	public Object listar(NegocioActivo negocio, @RequestParam(defaultValue = "") String buscar,
 			@RequestParam(defaultValue = "") String categoria, @RequestParam(required = false) Boolean activo,
-			@RequestParam(defaultValue = "") String orden,
+			@RequestParam(required = false) UUID insumo, @RequestParam(defaultValue = "") String orden,
 			@RequestParam(defaultValue = "1") int pagina, @RequestParam(defaultValue = "8") int tamano) {
-		Consulta consulta = new Consulta(buscar, categoria, activo, orden, pagina, tamano);
+		Consulta consulta = new Consulta(buscar, categoria, activo, insumo, orden, pagina, tamano);
 		return gestiona(negocio) ? platos(negocio, consulta) : recetas(negocio, consulta);
 	}
 
@@ -155,7 +156,7 @@ public class PlatosController {
 			.stream()
 			.map(t -> new PlatoListado(t.id(), t.nombre(), t.categoria(), t.activo(), enlace(enlaces, t.rutaFoto()),
 					t.costoPorPorcion(), t.conReceta(), t.precioCarta(), t.margen()))
-			.toList(), p.total());
+			.toList(), p.total(), p.insumo());
 	}
 
 	@GetMapping("/platos/margenes")
