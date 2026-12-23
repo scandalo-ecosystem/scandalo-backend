@@ -1,7 +1,10 @@
 package ar.com.scandalo.pc.servicio;
 
+import static ar.com.scandalo.in.servicio.ServicioHistorial.PERIODO;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,6 +26,7 @@ import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.error.ManejadorDeErrores;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.Unidad;
+import ar.com.scandalo.in.dominio.Variacion;
 import ar.com.scandalo.pc.dominio.CategoriaPlato;
 import ar.com.scandalo.pc.dominio.Escandallo;
 import ar.com.scandalo.pc.dominio.InsumoUsado;
@@ -97,8 +101,11 @@ public class ServicioPlatos {
 
 	private final RepositorioPlatos platos;
 
-	public ServicioPlatos(RepositorioPlatos platos) {
+	private final Clock reloj;
+
+	public ServicioPlatos(RepositorioPlatos platos, Clock reloj) {
 		this.platos = platos;
+		this.reloj = reloj;
 	}
 
 	@Transactional(readOnly = true)
@@ -128,6 +135,14 @@ public class ServicioPlatos {
 	public Plato ver(NegocioActivo negocio, UUID id) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		return platos.buscar(negocio.negocioId(), id).orElseThrow(ServicioPlatos::noExiste);
+	}
+
+	/** Cuánto varió el costo por porción en 30 días, en porcentaje, o null si no tiene costo (PC-4). */
+	@Transactional(readOnly = true)
+	public BigDecimal variacion(NegocioActivo negocio, Plato plato) {
+		BigDecimal hoy = plato.escandallo().costoPorPorcion();
+		return hoy == null ? null
+				: Variacion.entre(platos.costoEn(negocio.negocioId(), plato.id(), reloj.instant().minus(PERIODO)), hoy);
 	}
 
 	/** Costos de una receta sin guardarla, para mostrarlos mientras se carga (PC-2). */
@@ -176,7 +191,7 @@ public class ServicioPlatos {
 			return;
 		}
 		platos.cambiarPrecio(n, id, precio);
-		platos.registrarHistorial(n, ver(negocio, id));
+		platos.registrarHistorial(n, List.of(ver(negocio, id)));
 	}
 
 	/** Copia la receta, la categoría, las porciones y el margen; no la foto ni el precio de carta. */
@@ -233,7 +248,7 @@ public class ServicioPlatos {
 			// Dos altas a la vez pasan la búsqueda previa; la restricción única frena la segunda.
 			throw repetido();
 		}
-		platos.registrarHistorial(n, plato);
+		platos.registrarHistorial(n, List.of(plato));
 	}
 
 	/** Solo el Dueño cambia el margen objetivo (tabla 6.1). Sin margen, queda el que había. */
@@ -293,10 +308,17 @@ public class ServicioPlatos {
 
 	/** Un costo que no entra en su columna es un error de carga. */
 	private static Escandallo enRango(Escandallo e) {
-		Stream.concat(Stream.of(e.costo(), e.precioSugerido()), e.items().stream().map(ItemReceta::costo))
-			.filter(Objects::nonNull)
-			.forEach(v -> Decimales.monto(v).orElseThrow(() -> invalido("items")));
+		if (!entra(e)) {
+			throw invalido("items");
+		}
 		return e;
+	}
+
+	/** Si todos sus importes entran en las columnas. */
+	static boolean entra(Escandallo e) {
+		return Stream.concat(Stream.of(e.costo(), e.precioSugerido()), e.items().stream().map(ItemReceta::costo))
+			.filter(Objects::nonNull)
+			.allMatch(v -> Decimales.monto(v).isPresent());
 	}
 
 	/** «Milanesa (copia)», «Milanesa (copia 2)»…: el primero libre. */

@@ -7,6 +7,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +24,12 @@ import ar.com.scandalo.in.dominio.Unidad;
 /** INGREDIENTES e HISTORIAL_PRECIOS. Todo método filtra por negocio (RNF-05). */
 @Repository
 public class RepositorioIngredientes {
+
+	/**
+	 * Orden en que se bloquean los insumos en todos lados, para que dos operaciones no se traben. Es el de
+	 * PostgreSQL: el de {@link UUID} en Java es otro.
+	 */
+	public static final Comparator<UUID> ORDEN_DE_BLOQUEO = Comparator.comparing(UUID::toString);
 
 	/** Datos ya validados para guardar; el precio va aparte porque pasa por el historial (IN-2). */
 	public record DatosGuardados(String nombre, Categoria categoria, Unidad unidad, BigDecimal stockMinimo,

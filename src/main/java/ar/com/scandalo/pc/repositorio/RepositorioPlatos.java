@@ -9,11 +9,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.core.simple.JdbcClient.StatementSpec;
 import org.springframework.stereotype.Repository;
@@ -54,6 +60,15 @@ public class RepositorioPlatos {
 	public record Tarjeta(UUID id, String nombre, CategoriaPlato categoria, boolean activo, String rutaFoto,
 			BigDecimal costoPorPorcion, boolean conReceta, BigDecimal precioCarta, Margen margen) {
 	}
+
+	/** Platos que usan alguno de unos insumos: cuántos son y los primeros nombres. */
+	public record Afectados(int total, List<String> nombres) {
+	}
+
+	private static final String BLOQUEO = " order by p.id for update of p";
+
+	private static final String USA_ALGUNO = """
+			exists (select 1 from public.plato_items i where i.plato_id = p.id and i.ingrediente_id in (:insumos))""";
 
 	private static final String CON_MARGEN = "(p.precio_carta > 0 and p.costo_base_calculado > 0)";
 
@@ -136,7 +151,7 @@ public class RepositorioPlatos {
 
 	/** El plato con su receta y el costo vigente de cada insumo. */
 	public Optional<Plato> buscar(UUID negocioId, UUID id) {
-		return leer(negocioId, id, "");
+		return leer(negocioId, "p.id = :id", Map.of("id", id), "").stream().findFirst();
 	}
 
 	/**
@@ -144,44 +159,76 @@ public class RepositorioPlatos {
 	 * platos, siempre en ese orden.
 	 */
 	public Optional<Plato> bloquear(UUID negocioId, UUID id) {
-		return leer(negocioId, id, " for update");
+		return leer(negocioId, "p.id = :id", Map.of("id", id), BLOQUEO).stream().findFirst();
 	}
 
-	private Optional<Plato> leer(UUID negocioId, UUID id, String bloqueo) {
-		List<Plato> sinReceta = jdbc.sql("""
-				select id, nombre, categoria, activo, ruta_foto, rendimiento_porciones, margen_objetivo_pct,
-				       precio_carta, precio_carta_at
-				from public.platos where negocio_id = :negocio and id = :id""" + bloqueo)
+	/** Los platos que usan alguno de esos insumos, ya bloqueados, siempre en el mismo orden (PC-4). */
+	public List<Plato> bloquearLosQueUsan(UUID negocioId, Collection<UUID> insumos) {
+		return leer(negocioId, USA_ALGUNO, Map.of("insumos", insumos), BLOQUEO);
+	}
+
+	/** Cuántos platos usan alguno de esos insumos y los primeros nombres. */
+	public Afectados losQueUsan(UUID negocioId, Collection<UUID> insumos, int nombres) {
+		if (insumos.isEmpty()) {
+			return new Afectados(0, List.of());
+		}
+		List<Map.Entry<Integer, String>> filas = jdbc.sql("""
+				select p.nombre, count(*) over () as total from public.platos p
+				where p.negocio_id = :negocio and %s order by %s, p.id limit :nombres"""
+			.formatted(USA_ALGUNO, sinAcentos("p.nombre")))
 			.param("negocio", negocioId)
-			.param("id", id)
+			.param("insumos", insumos)
+			.param("nombres", nombres)
+			.query((rs, n) -> Map.entry(rs.getInt("total"), rs.getString("nombre")))
+			.list();
+		return new Afectados(filas.isEmpty() ? 0 : filas.getFirst().getKey(),
+				filas.stream().map(Map.Entry::getValue).toList());
+	}
+
+	private List<Plato> leer(UUID negocioId, String condicion, Map<String, ?> datos, String bloqueo) {
+		List<Plato> sinReceta = jdbc.sql("""
+				select p.id, p.nombre, p.categoria, p.activo, p.ruta_foto, p.rendimiento_porciones,
+				       p.margen_objetivo_pct, p.precio_carta, p.precio_carta_at
+				from public.platos p where p.negocio_id = :negocio and\s""" + condicion + bloqueo)
+			.param("negocio", negocioId)
+			.params(datos)
 			.query((rs, n) -> new Plato(rs.getObject("id", UUID.class), rs.getString("nombre"),
 					CategoriaPlato.valueOf(rs.getString("categoria")), rs.getBoolean("activo"),
 					rs.getString("ruta_foto"), new Escandallo(rs.getInt("rendimiento_porciones"),
 							rs.getBigDecimal("margen_objetivo_pct"), List.of()),
 					rs.getBigDecimal("precio_carta"), instante(rs.getObject("precio_carta_at", OffsetDateTime.class))))
 			.list();
+		// En otra consulta y después de bloquear: así se ve la receta que dejó quien los tenía bloqueados.
+		Map<UUID, List<ItemReceta>> recetas = recetas(negocioId, sinReceta.stream().map(Plato::id).toList());
 		return sinReceta.stream()
-			.findFirst()
-			.map(p -> new Plato(p.id(), p.nombre(), p.categoria(), p.activo(), p.rutaFoto(), new Escandallo(
-					p.escandallo().porciones(), p.escandallo().margenObjetivo(), items(negocioId, id)),
-					p.precioCarta(), p.precioDesde()));
+			.map(p -> new Plato(p.id(), p.nombre(), p.categoria(), p.activo(), p.rutaFoto(),
+					new Escandallo(p.escandallo().porciones(), p.escandallo().margenObjetivo(),
+							recetas.getOrDefault(p.id(), List.of())),
+					p.precioCarta(), p.precioDesde()))
+			.toList();
 	}
 
 	/** Primero los que más pesan en el costo, como en la pantalla 10. */
-	private List<ItemReceta> items(UUID negocioId, UUID platoId) {
-		return jdbc.sql("""
-				select i.cantidad_bruta, i.unidad, i.porcentaje_merma, n.id, n.nombre, n.unidad_medida,
+	private Map<UUID, List<ItemReceta>> recetas(UUID negocioId, List<UUID> platos) {
+		if (platos.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, List<ItemReceta>> recetas = new HashMap<>();
+		jdbc.sql("""
+				select i.plato_id, i.cantidad_bruta, i.unidad, i.porcentaje_merma, n.id, n.nombre, n.unidad_medida,
 				       nullif(n.costo_unitario_actual, 0) as precio
 				from public.plato_items i
 				join public.platos p on p.id = i.plato_id
 				join public.ingredientes n on n.id = i.ingrediente_id
-				where p.negocio_id = :negocio and p.id = :plato
+				where p.negocio_id = :negocio and p.id in (:platos)
 				order by i.costo_calculado_item desc, n.nombre, i.id""")
 			.param("negocio", negocioId)
-			.param("plato", platoId)
-			.query((rs, n) -> new ItemReceta(insumo(rs), rs.getBigDecimal("cantidad_bruta"),
-					Unidad.valueOf(rs.getString("unidad")), rs.getBigDecimal("porcentaje_merma")))
-			.list();
+			.param("platos", platos)
+			.query((RowCallbackHandler) rs -> recetas
+				.computeIfAbsent(rs.getObject("plato_id", UUID.class), id -> new ArrayList<>())
+				.add(new ItemReceta(insumo(rs), rs.getBigDecimal("cantidad_bruta"),
+						Unidad.valueOf(rs.getString("unidad")), rs.getBigDecimal("porcentaje_merma"))));
+		return recetas;
 	}
 
 	/** Los insumos pedidos que son del negocio, con su costo vigente. */
@@ -290,29 +337,77 @@ public class RepositorioPlatos {
 	}
 
 	/**
-	 * Agrega al historial el costo por porción, el precio de carta y el margen, solo si el costo o el precio
-	 * cambiaron desde el último renglón. Un plato sin costo no suma nada.
+	 * Guarda el costo y el precio sugerido de platos ya bloqueados, y el costo de sus renglones (PC-4). Todos
+	 * juntos: la base está lejos del backend y uno por uno tardaría demasiado.
 	 */
-	public void registrarHistorial(UUID negocioId, Plato p) {
-		BigDecimal costo = p.escandallo().costoPorPorcion();
-		if (costo == null) {
+	public void actualizarCostos(UUID negocioId, List<Plato> platos) {
+		if (platos.isEmpty()) {
 			return;
 		}
-		Margen margen = p.margen();
+		jdbc.sql("""
+				update public.platos p set costo_base_calculado = coalesce(d.costo, 0),
+				    precio_venta_sugerido = coalesce(d.sugerido, 0)
+				from unnest(cast(:ids as uuid[]), cast(:costos as numeric[]), cast(:sugeridos as numeric[]))
+				    as d (id, costo, sugerido)
+				where p.negocio_id = :negocio and p.id = d.id""")
+			.param("negocio", negocioId)
+			.param("ids", textos(platos, Plato::id))
+			.param("costos", textos(platos, p -> p.escandallo().costo()))
+			.param("sugeridos", textos(platos, p -> p.escandallo().precioSugerido()))
+			.update();
+		List<Renglon> renglones = platos.stream()
+			.flatMap(p -> p.escandallo().items().stream().map(i -> new Renglon(p.id(), i)))
+			.toList();
+		// Dos renglones con el mismo insumo, cantidad y unidad cuestan lo mismo.
+		jdbc.sql("""
+				update public.plato_items i set costo_calculado_item = coalesce(d.costo, 0)
+				from unnest(cast(:platos as uuid[]), cast(:insumos as uuid[]), cast(:cantidades as numeric[]),
+				    cast(:unidades as text[]), cast(:costos as numeric[])) as d (plato, insumo, cantidad, unidad, costo)
+				where i.plato_id = d.plato and i.ingrediente_id = d.insumo and i.cantidad_bruta = d.cantidad
+				and i.unidad = d.unidad and i.costo_calculado_item <> coalesce(d.costo, 0)""")
+			.param("platos", textos(renglones, Renglon::plato))
+			.param("insumos", textos(renglones, r -> r.item().insumo().id()))
+			.param("cantidades", textos(renglones, r -> r.item().cantidad()))
+			.param("unidades", textos(renglones, r -> r.item().unidad().name()))
+			.param("costos", textos(renglones, r -> r.item().costo()))
+			.update();
+	}
+
+	private record Renglon(UUID plato, ItemReceta item) {
+	}
+
+	/** Columna para unnest; null queda null. */
+	private static <T> String[] textos(List<T> filas, Function<T, Object> dato) {
+		return filas.stream().map(dato).map(d -> d == null ? null : d.toString()).toArray(String[]::new);
+	}
+
+	/**
+	 * Agrega al historial el costo por porción, el precio de carta y el margen de los platos en los que el
+	 * costo o el precio cambiaron desde el último renglón. Uno sin costo no suma nada.
+	 */
+	public void registrarHistorial(UUID negocioId, List<Plato> platos) {
+		List<Plato> conCosto = platos.stream().filter(p -> p.escandallo().costoPorPorcion() != null).toList();
+		if (conCosto.isEmpty()) {
+			return;
+		}
 		jdbc.sql("""
 				insert into public.historial_costos_plato
 				    (plato_id, costo_porcion, precio_carta, margen_real_pct, fecha_registro)
-				select p.id, :costo, cast(:precio as numeric), cast(:margen as numeric), clock_timestamp()
-				from public.platos p where p.negocio_id = :negocio and p.id = :id
+				select p.id, d.costo, d.precio, d.margen, clock_timestamp()
+				from unnest(cast(:ids as uuid[]), cast(:costos as numeric[]), cast(:precios as numeric[]),
+				    cast(:margenes as numeric[])) as d (id, costo, precio, margen)
+				join public.platos p on p.id = d.id
+				where p.negocio_id = :negocio
 				and not exists (select 1 from (select h.costo_porcion, h.precio_carta
 				      from public.historial_costos_plato h where h.plato_id = p.id
 				      order by h.fecha_registro desc, h.id desc limit 1) u
-				    where u.costo_porcion = :costo and u.precio_carta is not distinct from cast(:precio as numeric))""")
+				    where u.costo_porcion = d.costo and u.precio_carta is not distinct from d.precio)""")
 			.param("negocio", negocioId)
-			.param("id", p.id())
-			.param("costo", costo)
-			.param("precio", p.precioCarta())
-			.param("margen", margen == null ? null : margen.real().max(MARGEN_MINIMO))
+			.param("ids", textos(conCosto, Plato::id))
+			.param("costos", textos(conCosto, p -> p.escandallo().costoPorPorcion()))
+			.param("precios", textos(conCosto, Plato::precioCarta))
+			.param("margenes",
+					textos(conCosto, p -> p.margen() == null ? null : p.margen().real().max(MARGEN_MINIMO)))
 			.update();
 	}
 
@@ -323,6 +418,25 @@ public class RepositorioPlatos {
 			.param("id", id)
 			.param("ruta", ruta)
 			.update();
+	}
+
+	/**
+	 * El costo por porción que regía en ese momento; si todavía no tenía, el primero posterior. null sin
+	 * historial.
+	 */
+	public BigDecimal costoEn(UUID negocioId, UUID id, Instant momento) {
+		return jdbc.sql("""
+				select h.costo_porcion from public.historial_costos_plato h
+				join public.platos p on p.id = h.plato_id
+				where p.negocio_id = :negocio and p.id = :id
+				order by h.fecha_registro > :momento,
+				    case when h.fecha_registro <= :momento then h.fecha_registro end desc, h.fecha_registro limit 1""")
+			.param("negocio", negocioId)
+			.param("id", id)
+			.param("momento", momento.atOffset(ZoneOffset.UTC))
+			.query(BigDecimal.class)
+			.optional()
+			.orElse(null);
 	}
 
 	public boolean tieneVentas(UUID negocioId, UUID id) {

@@ -30,12 +30,14 @@ import ar.com.scandalo.pc.dominio.Escandallo;
 import ar.com.scandalo.pc.dominio.ItemReceta;
 import ar.com.scandalo.pc.dominio.Margen;
 import ar.com.scandalo.pc.dominio.Plato;
+import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Afectados;
 import ar.com.scandalo.pc.repositorio.RepositorioPlatos.Tarjeta;
 import ar.com.scandalo.pc.servicio.ServicioFotos;
 import ar.com.scandalo.pc.servicio.ServicioPlatos;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.Consulta;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.DatosCalculo;
 import ar.com.scandalo.pc.servicio.ServicioPlatos.DatosPlato;
+import ar.com.scandalo.pc.servicio.ServicioRecalculo;
 
 /** Pantallas Menú y Escandallo (CU-21, CU-23, PC-1, PC-2, PC-3, PC-5). */
 @RestController
@@ -74,9 +76,13 @@ public class PlatosController {
 	public record PrecioCarta(BigDecimal precio) {
 	}
 
+	public record Insumos(List<UUID> insumos) {
+	}
+
+	/** {@code variacion} del costo por porción en 30 días, en porcentaje; null si no tiene costo. */
 	public record PlatoDetalle(UUID id, String nombre, CategoriaPlato categoria, boolean activo, String foto,
 			int porciones, BigDecimal margenObjetivo, Costos costos, BigDecimal precioCarta, Instant precioDesde,
-			Margen margen) {
+			Margen margen, BigDecimal variacion) {
 	}
 
 	public record Foto(String foto) {
@@ -86,8 +92,11 @@ public class PlatosController {
 
 	private final ServicioFotos fotos;
 
-	public PlatosController(ServicioPlatos platos, ServicioFotos fotos) {
+	private final ServicioRecalculo recalculo;
+
+	public PlatosController(ServicioPlatos platos, ServicioFotos fotos, ServicioRecalculo recalculo) {
 		this.platos = platos;
+		this.recalculo = recalculo;
 		this.fotos = fotos;
 	}
 
@@ -114,6 +123,12 @@ public class PlatosController {
 		return new PanelesDeMargen(destacados(d.menores(), enlaces), destacados(d.mayores(), enlaces));
 	}
 
+	/** Los platos que se recalculan si cambia el precio de esos insumos (PC-4). */
+	@PostMapping("/platos/afectados")
+	public Afectados afectados(NegocioActivo negocio, @RequestBody Insumos datos) {
+		return recalculo.afectados(negocio, datos.insumos());
+	}
+
 	/** Fija el precio de carta: solo el Dueño (CU-23). */
 	@PutMapping("/platos/{id}/precio-carta")
 	public PlatoDetalle cambiarPrecio(NegocioActivo negocio, @PathVariable UUID id, @RequestBody PrecioCarta datos) {
@@ -123,7 +138,8 @@ public class PlatosController {
 
 	@GetMapping("/platos/{id}")
 	public PlatoDetalle ver(NegocioActivo negocio, @PathVariable UUID id) {
-		return detalle(platos.ver(negocio, id));
+		Plato plato = platos.ver(negocio, id);
+		return detalle(plato, platos.variacion(negocio, plato));
 	}
 
 	/** Costos de la receta que se está cargando, sin guardar nada. */
@@ -169,11 +185,11 @@ public class PlatosController {
 		fotos.quitar(negocio, id);
 	}
 
-	private PlatoDetalle detalle(Plato p) {
+	private PlatoDetalle detalle(Plato p, BigDecimal variacion) {
 		Escandallo e = p.escandallo();
 		Map<String, String> enlaces = fotos.enlaces(p.rutaFoto() == null ? List.of() : List.of(p.rutaFoto()));
 		return new PlatoDetalle(p.id(), p.nombre(), p.categoria(), p.activo(), enlace(enlaces, p.rutaFoto()),
-				e.porciones(), e.margenObjetivo(), costos(e), p.precioCarta(), p.precioDesde(), p.margen());
+				e.porciones(), e.margenObjetivo(), costos(e), p.precioCarta(), p.precioDesde(), p.margen(), variacion);
 	}
 
 	private static Costos costos(Escandallo e) {
