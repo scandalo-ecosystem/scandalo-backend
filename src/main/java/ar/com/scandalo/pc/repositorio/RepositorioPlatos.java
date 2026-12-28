@@ -1,5 +1,6 @@
 package ar.com.scandalo.pc.repositorio;
 
+import static ar.com.scandalo.comun.repositorio.Columnas.textos;
 import static ar.com.scandalo.comun.repositorio.TextoSql.sinAcentos;
 
 import java.math.BigDecimal;
@@ -17,7 +18,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -323,19 +323,22 @@ public class RepositorioPlatos {
 
 	/** Solo después de insertar o modificar el plato, que ya se controló que es del negocio. */
 	private void guardarReceta(Plato p) {
-		for (ItemReceta i : p.escandallo().items()) {
-			jdbc.sql("""
-					insert into public.plato_items
-					    (plato_id, ingrediente_id, cantidad_bruta, unidad, porcentaje_merma, costo_calculado_item)
-					values (:plato, :insumo, :cantidad, :unidad, :merma, coalesce(cast(:costo as numeric), 0))""")
-				.param("plato", p.id())
-				.param("insumo", i.insumo().id())
-				.param("cantidad", i.cantidad())
-				.param("unidad", i.unidad().name())
-				.param("merma", i.merma())
-				.param("costo", i.costo())
-				.update();
-		}
+		List<ItemReceta> items = p.escandallo().items();
+		jdbc.sql("""
+				insert into public.plato_items
+				    (plato_id, ingrediente_id, cantidad_bruta, unidad, porcentaje_merma, costo_calculado_item)
+				select :plato, d.insumo, d.cantidad, d.unidad, d.merma, coalesce(d.costo, 0)
+				from unnest(cast(:insumos as uuid[]), cast(:cantidades as numeric[]), cast(:unidades as text[]),
+				    cast(:mermas as numeric[]), cast(:costos as numeric[]))
+				    with ordinality as d (insumo, cantidad, unidad, merma, costo, orden)
+				order by d.orden""")
+			.param("plato", p.id())
+			.param("insumos", textos(items, i -> i.insumo().id()))
+			.param("cantidades", textos(items, ItemReceta::cantidad))
+			.param("unidades", textos(items, i -> i.unidad().name()))
+			.param("mermas", textos(items, ItemReceta::merma))
+			.param("costos", textos(items, ItemReceta::costo))
+			.update();
 	}
 
 	/** Cambia el precio de carta y anota cuándo. */
@@ -390,10 +393,6 @@ public class RepositorioPlatos {
 	}
 
 	/** Columna para unnest; null queda null. */
-	private static <T> String[] textos(List<T> filas, Function<T, Object> dato) {
-		return filas.stream().map(dato).map(d -> d == null ? null : d.toString()).toArray(String[]::new);
-	}
-
 	/**
 	 * Agrega al historial el costo por porción, el precio de carta y el margen de los platos en los que el
 	 * costo o el precio cambiaron desde el último renglón. Uno sin costo no suma nada.

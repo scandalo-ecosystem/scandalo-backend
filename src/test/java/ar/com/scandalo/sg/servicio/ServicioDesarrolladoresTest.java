@@ -35,7 +35,7 @@ class ServicioDesarrolladoresTest {
 		ServicioDesarrolladores s = servicio(false);
 		s.pasar("x@ejemplo.com", "n");
 		s.controlarCorreo("x@ejemplo.com", "n");
-		s.controlarSesion("x@ejemplo.com", UUID.randomUUID(), "n");
+		s.controlarSesion("x@ejemplo.com", false, UUID.randomUUID(), "n");
 		assertThat(s.activo()).isFalse();
 		verifyNoInteractions(repositorio);
 	}
@@ -49,7 +49,7 @@ class ServicioDesarrolladoresTest {
 
 	@Test
 	void unTokenSinCorreoSeRechaza() {
-		assertThatThrownBy(() -> servicio(true).controlarSesion(null, null, null)).isInstanceOf(ErrorDeNegocio.class);
+		assertThatThrownBy(() -> servicio(true).controlarSesion(null, false, null, null)).isInstanceOf(ErrorDeNegocio.class);
 	}
 
 }

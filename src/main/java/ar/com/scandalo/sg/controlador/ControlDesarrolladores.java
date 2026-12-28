@@ -17,6 +17,8 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
 
+import ar.com.scandalo.comun.seguridad.Controles;
+import ar.com.scandalo.comun.seguridad.RepositorioControles;
 import ar.com.scandalo.sg.servicio.ServicioDesarrolladores;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -30,9 +32,13 @@ public class ControlDesarrolladores extends RequestBodyAdviceAdapter implements 
 
 	private final ObjectProvider<ServicioDesarrolladores> desarrolladores;
 
+	private final ObjectProvider<RepositorioControles> controles;
+
 	/** Con ObjectProvider, las pruebas de controlador no tienen que cargar el servicio. */
-	public ControlDesarrolladores(ObjectProvider<ServicioDesarrolladores> desarrolladores) {
+	public ControlDesarrolladores(ObjectProvider<ServicioDesarrolladores> desarrolladores,
+			ObjectProvider<RepositorioControles> controles) {
 		this.desarrolladores = desarrolladores;
+		this.controles = controles;
 	}
 
 	@Override
@@ -60,6 +66,7 @@ public class ControlDesarrolladores extends RequestBodyAdviceAdapter implements 
 				Authentication a = SecurityContextHolder.getContext().getAuthentication();
 				if (a != null && a.getPrincipal() instanceof Jwt jwt) {
 					desarrolladores.ifAvailable(d -> d.controlarSesion(jwt.getClaimAsString("email"),
+							Controles.de(req, jwt, controles.getObject()).desarrollador(),
 							sesionId(jwt.getClaimAsString("session_id")), req.getHeader(HttpHeaders.USER_AGENT)));
 				}
 				return true;

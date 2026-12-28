@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
+import ar.com.scandalo.comun.seguridad.Controles;
 import ar.com.scandalo.sg.repositorio.RepositorioDesarrolladores;
 import ar.com.scandalo.sg.repositorio.RepositorioDesarrolladores.Evento;
 
@@ -80,14 +80,17 @@ public class ServicioDesarrolladores {
 		}
 	}
 
-	/** Solicitudes con sesión, también las que entraron con Google sin pasar por el backend. */
-	public void controlarSesion(String email, UUID sesionId, String navegador) {
+	/**
+	 * Solicitudes con sesión, también las que entraron con Google sin pasar por el backend.
+	 * @param autorizado si el correo está en la lista, según los controles de la solicitud
+	 */
+	public void controlarSesion(String email, boolean autorizado, UUID sesionId, String navegador) {
 		if (!activo) {
 			return;
 		}
 		String correo = normalizar(email);
 		Instant ahora = reloj.instant();
-		if (!repositorio.autorizado(correo)) {
+		if (!autorizado) {
 			if (!enTope(ahora)) {
 				anotar(correo, Evento.SOLICITUD_RECHAZADA, navegador, null, ahora);
 			}
@@ -127,7 +130,7 @@ public class ServicioDesarrolladores {
 	}
 
 	private static String normalizar(String email) {
-		return email == null ? "" : email.strip().toLowerCase(Locale.ROOT);
+		return Controles.normalizar(email);
 	}
 
 	private static String recortar(String texto, int largo) {

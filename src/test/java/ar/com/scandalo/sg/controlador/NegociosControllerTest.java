@@ -8,9 +8,9 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -23,7 +23,8 @@ import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.dominio.Rol;
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
-import ar.com.scandalo.comun.negocio.RepositorioMembresias;
+import ar.com.scandalo.comun.seguridad.Controles;
+import ar.com.scandalo.comun.seguridad.RepositorioControles;
 import ar.com.scandalo.comun.seguridad.SeguridadConfig;
 import ar.com.scandalo.sg.dominio.Moneda;
 import ar.com.scandalo.sg.dominio.Rubro;
@@ -54,7 +55,16 @@ class NegociosControllerTest {
 	private ServicioUsuarios usuarios;
 
 	@MockitoBean
-	private RepositorioMembresias membresias;
+	private RepositorioControles controles;
+
+	@BeforeEach
+	void sinNegocioActivo() {
+		elNegocioActivoEs(null);
+	}
+
+	private void elNegocioActivoEs(NegocioActivo negocio) {
+		when(controles.leer(any(), any(), any())).thenReturn(new Controles(true, false, true, negocio));
+	}
 
 	private static org.springframework.test.web.servlet.request.RequestPostProcessor usuario() {
 		return jwt().jwt(j -> j.subject(USUARIO.toString()).claim("email", "ana@ejemplo.com"));
@@ -113,8 +123,6 @@ class NegociosControllerTest {
 
 	@Test
 	void cp122NegocioActivoAjenoEs403() {
-		when(membresias.buscar(USUARIO, NEGOCIO)).thenReturn(Optional.empty());
-
 		assertThat(mvc.get().uri("/negocio").with(usuario()).header(NegocioActivo.CABECERA, NEGOCIO.toString()))
 			.hasStatus(403)
 			.bodyJson()
@@ -131,8 +139,7 @@ class NegociosControllerTest {
 
 	@Test
 	void negocioActivoPropio() {
-		when(membresias.buscar(USUARIO, NEGOCIO))
-			.thenReturn(Optional.of(new NegocioActivo(NEGOCIO, USUARIO, Rol.DUENO, Plan.AVANZADO)));
+		elNegocioActivoEs(new NegocioActivo(NEGOCIO, USUARIO, Rol.DUENO, Plan.AVANZADO));
 		when(negocios.buscar(USUARIO, NEGOCIO)).thenReturn(DONATO);
 
 		assertThat(mvc.get().uri("/negocio").with(usuario()).header(NegocioActivo.CABECERA, NEGOCIO.toString()))

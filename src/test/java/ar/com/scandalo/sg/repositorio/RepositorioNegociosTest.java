@@ -13,7 +13,8 @@ import org.springframework.context.annotation.Import;
 import ar.com.scandalo.TestcontainersConfiguration;
 import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.dominio.Rol;
-import ar.com.scandalo.comun.negocio.RepositorioMembresias;
+import ar.com.scandalo.comun.negocio.NegocioActivo;
+import ar.com.scandalo.comun.seguridad.RepositorioControles;
 import ar.com.scandalo.sg.dominio.Moneda;
 import ar.com.scandalo.sg.dominio.Rubro;
 import ar.com.scandalo.sg.repositorio.RepositorioNegocios.NuevoNegocio;
@@ -27,7 +28,7 @@ class RepositorioNegociosTest {
 	private RepositorioNegocios negocios;
 
 	@Autowired
-	private RepositorioMembresias membresias;
+	private RepositorioControles controles;
 
 	@Autowired
 	private RepositorioUsuarios usuarios;
@@ -54,11 +55,9 @@ class RepositorioNegociosTest {
 
 		assertThat(negocios.buscar(beto, id)).isEmpty();
 		assertThat(negocios.delUsuario(beto)).isEmpty();
-		assertThat(membresias.buscar(ana, id)).hasValueSatisfying(m -> {
-			assertThat(m.rol()).isEqualTo(Rol.DUENO);
-			assertThat(m.plan()).isEqualTo(Plan.AVANZADO);
-		});
-		assertThat(membresias.buscar(beto, id)).isEmpty();
+		assertThat(controles.leer(ana, "", id).negocio())
+			.isEqualTo(new NegocioActivo(id, ana, Rol.DUENO, Plan.AVANZADO));
+		assertThat(controles.leer(beto, "", id).negocio()).isNull();
 	}
 
 	@Test

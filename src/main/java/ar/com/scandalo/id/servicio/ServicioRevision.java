@@ -1,7 +1,5 @@
 package ar.com.scandalo.id.servicio;
 
-import static ar.com.scandalo.in.repositorio.RepositorioIngredientes.ORDEN_DE_BLOQUEO;
-
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -10,7 +8,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -334,16 +331,18 @@ public class ServicioRevision {
 				&& proveedores.buscar(negocioId, v.datos().proveedorId()).filter(Proveedor::activo).isEmpty()) {
 			throw noExiste();
 		}
-		Map<UUID, Unidad> unidades = new HashMap<>();
-		v.items()
+		Set<UUID> insumos = v.items()
 			.stream()
 			.map(ItemRevisado::ingredienteId)
 			.filter(Objects::nonNull)
-			.distinct()
-			.sorted(ORDEN_DE_BLOQUEO)
-			.forEach(i -> unidades.put(i, ingredientes.bloquear(negocioId, i)
-				.map(Ingrediente::unidad)
-				.orElseThrow(ServicioRevision::noExiste)));
+			.collect(Collectors.toSet());
+		ingredientes.bloquear(negocioId, insumos);
+		Map<UUID, Unidad> unidades = ingredientes.buscar(negocioId, insumos)
+			.stream()
+			.collect(Collectors.toMap(Ingrediente::id, Ingrediente::unidad));
+		if (unidades.size() < insumos.size()) {
+			throw noExiste();
+		}
 		return unidades;
 	}
 
