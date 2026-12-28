@@ -45,6 +45,8 @@ record Planilla(List<List<String>> encabezado, Tabla resumen, Tabla detalle) {
 	byte[] escribir() {
 		ByteArrayOutputStream salida = new ByteArrayOutputStream();
 		try (Workbook libro = new Workbook(salida, "Scandalo", "1.0")) {
+			// Pesa un poco más, pero tarda menos: el servidor tiene poco procesador.
+			libro.setCompressionLevel(1);
 			Worksheet hoja = libro.newWorksheet("Resumen");
 			for (int f = 0; f < encabezado.size(); f++) {
 				for (int c = 0; c < encabezado.get(f).size(); c++) {
@@ -80,13 +82,19 @@ record Planilla(List<List<String>> encabezado, Tabla resumen, Tabla detalle) {
 			for (int f = 0; f < tabla.filas().size(); f++) {
 				celda(hoja, inicio + 1 + f, c, tabla.filas().get(f).get(c), columna.tipo());
 			}
+			// Una vez por columna: con un año de datos es más rápido que celda por celda.
+			if (columna.tipo().formato != null) {
+				hoja.range(inicio + 1, c, inicio + tabla.filas().size(), c)
+					.style()
+					.format(columna.tipo().formato)
+					.set();
+			}
 		}
 	}
 
 	private static void celda(Worksheet hoja, int fila, int columna, Object valor, Tipo tipo) {
 		switch (valor) {
 			case null -> {
-				return;
 			}
 			case String texto -> hoja.value(fila, columna, texto);
 			case LocalDateTime fecha -> hoja.value(fila, columna, fecha);
@@ -94,9 +102,6 @@ record Planilla(List<List<String>> encabezado, Tabla resumen, Tabla detalle) {
 			case BigDecimal n when tipo == Tipo.PORCENTAJE -> hoja.value(fila, columna, n.movePointLeft(2));
 			case Number n -> hoja.value(fila, columna, n);
 			default -> throw new IllegalArgumentException("Valor sin formato: " + valor.getClass());
-		}
-		if (tipo.formato != null) {
-			hoja.style(fila, columna).format(tipo.formato).set();
 		}
 	}
 
