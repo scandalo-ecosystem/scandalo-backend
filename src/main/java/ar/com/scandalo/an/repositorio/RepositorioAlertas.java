@@ -27,6 +27,10 @@ public class RepositorioAlertas {
 			boolean resumen) {
 	}
 
+	/** {@code proveedor} es null si no viene de un comprobante; {@code platos}, cuántos usan el insumo. */
+	public record DatosDeAumento(BigDecimal umbral, String proveedor, int platos) {
+	}
+
 	/** {@code tipos} son los que se pueden ver; los demás filtros en null no filtran. */
 	public record Filtro(List<TipoAlerta> tipos, Severidad severidad, Boolean leida, boolean resuelta) {
 	}
@@ -70,34 +74,32 @@ public class RepositorioAlertas {
 			.update();
 	}
 
-	/** Cuántos platos usan cada insumo; los que no usa ninguno no figuran. */
-	public Map<UUID, Integer> platosPorInsumo(UUID negocioId, Collection<UUID> insumos) {
+	/**
+	 * Lo que hace falta para avisar que aumentaron esos insumos; vacío si el negocio apagó ese aviso.
+	 * {@code comprobanteId} es null en un ajuste manual.
+	 */
+	public Map<UUID, DatosDeAumento> datosDeAumento(UUID negocioId, Collection<UUID> insumos, UUID comprobanteId) {
 		return jdbc.sql("""
-				select i.ingrediente_id, count(distinct p.id) as platos
-				from public.plato_items i join public.platos p on p.id = i.plato_id
-				where p.negocio_id = :negocio and i.ingrediente_id in (:insumos) group by i.ingrediente_id""")
+				select d.id, n.umbral_aumento_pct,
+				       (select p.razon_social from public.comprobantes c join public.proveedores p on p.id = c.proveedor_id
+				        where c.negocio_id = n.id and c.id = cast(:comprobante as uuid)) as proveedor,
+				       (select count(distinct p.id) from public.plato_items i join public.platos p on p.id = i.plato_id
+				        where p.negocio_id = n.id and i.ingrediente_id = d.id) as platos
+				from public.negocios n, unnest(cast(:insumos as uuid[])) as d (id)
+				where n.id = :negocio and n.alerta_precio""")
 			.param("negocio", negocioId)
-			.param("insumos", insumos)
-			.query((rs, n) -> Map.entry(rs.getObject(1, UUID.class), rs.getInt(2)))
+			.param("insumos", insumos.stream().map(UUID::toString).toArray(String[]::new))
+			.param("comprobante", comprobanteId)
+			.query((rs, n) -> Map.entry(rs.getObject("id", UUID.class),
+					new DatosDeAumento(rs.getBigDecimal("umbral_aumento_pct"), rs.getString("proveedor"), rs.getInt("platos"))))
 			.list()
 			.stream()
 			.collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
 	}
 
-	/** null si el comprobante no tiene proveedor. */
-	public String proveedor(UUID negocioId, UUID comprobanteId) {
-		return jdbc.sql("""
-				select p.razon_social from public.comprobantes c join public.proveedores p on p.id = c.proveedor_id
-				where c.negocio_id = :negocio and c.id = :comprobante""")
-			.param("negocio", negocioId)
-			.param("comprobante", comprobanteId)
-			.query(String.class)
-			.optional()
-			.orElse(null);
-	}
-
 	/**
-	 * Crea las alertas o actualiza la que ya está abierta para la misma entidad. Al actualizar, vuelve a «sin
+	 * Crea las alertas de los tipos que el negocio tiene activados, o actualiza la que ya está abierta para la misma
+	 * entidad. Al actualizar, vuelve a «sin
 	 * leer» si {@code reabrir} o si pasó a crítica.
 	 */
 	public void guardar(UUID negocioId, List<AlertaNueva> alertas, boolean reabrir) {
@@ -111,6 +113,9 @@ public class RepositorioAlertas {
 				    case d.tipo when 'MARGEN_EN_RIESGO' then 'PLATO' else 'INGREDIENTE' end, d.entidad
 				from unnest(cast(:tipos as text[]), cast(:severidades as text[]), cast(:titulos as text[]),
 				    cast(:mensajes as text[]), cast(:entidades as uuid[])) as d (tipo, severidad, titulo, mensaje, entidad)
+				join public.negocios n on n.id = :negocio
+				where case d.tipo when 'MARGEN_EN_RIESGO' then n.alerta_margen when 'STOCK_BAJO' then n.alerta_stock
+				    else n.alerta_precio end
 				on conflict (negocio_id, tipo_alerta, entidad_id) where not resuelta do update
 				set nivel_severidad = excluded.nivel_severidad, titulo = excluded.titulo, mensaje = excluded.mensaje,
 				    leida = case when %1$s then false else a.leida end,

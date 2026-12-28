@@ -27,6 +27,7 @@ import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.dominio.TipoMovimiento;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes.Vigente;
 import ar.com.scandalo.in.repositorio.RepositorioStock;
 import ar.com.scandalo.in.repositorio.RepositorioStock.Origen;
 import ar.com.scandalo.in.repositorio.RepositorioStock.Salida;
@@ -240,13 +241,14 @@ public class ServicioStock {
 	}
 
 	/**
-	 * Entrada de un comprobante que se está confirmando, por insumo y en su unidad. Los insumos ya están
-	 * bloqueados. Con el plan básico no hace nada.
+	 * Entrada de un comprobante que se está confirmando, por insumo y en su unidad. {@code insumos}: lo que tenían al
+	 * bloquearlos. Con el plan básico no hace nada.
 	 */
 	@Transactional
-	public void registrarCompra(NegocioActivo negocio, Map<UUID, BigDecimal> cantidades, UUID comprobanteId) {
+	public void registrarCompra(NegocioActivo negocio, List<Vigente> insumos, Map<UUID, BigDecimal> cantidades,
+			UUID comprobanteId) {
 		if (negocio.plan() == Plan.AVANZADO) {
-			mover(negocio, cantidades,
+			mover(negocio, insumos.stream().collect(Collectors.toMap(Vigente::id, Vigente::stock)), cantidades,
 					new Origen(TipoMovimiento.ENTRADA_COMPRA, comprobanteId, null, negocio.usuarioId()));
 		}
 	}
@@ -309,7 +311,7 @@ public class ServicioStock {
 		stock.vender(n, validas.stream().map(s -> new Salida(s.ventaId(), s.ingredienteId(), s.cantidad())).toList(),
 				negocio.usuarioId());
 		List<Ingrediente> movidos = enOrden(ingredientes.buscar(n, queda.keySet()));
-		avisar(negocio, movidos);
+		avisar(negocio, movidos.stream().map(ServicioStock::estado).toList());
 		return new TrasLasVentas(
 				movidos.stream().filter(i -> i.stock().signum() < 0).map(Ingrediente::nombre).toList(), sinRegistrar);
 	}
@@ -321,11 +323,19 @@ public class ServicioStock {
 	/** Vuelve a mirar si falta el insumo, sin mover el stock: cambió su mínimo. */
 	@Transactional
 	public void revisarMinimo(NegocioActivo negocio, UUID id) {
-		avisar(negocio, ingredientes.buscar(negocio.negocioId(), List.of(id)));
+		avisar(negocio,
+				ingredientes.buscar(negocio.negocioId(), List.of(id)).stream().map(ServicioStock::estado).toList());
 	}
 
 	private void mover(NegocioActivo negocio, Map<UUID, BigDecimal> cantidades, Origen origen) {
-		UUID n = negocio.negocioId();
+		mover(negocio, ingredientes.bloquear(negocio.negocioId(), cantidades.keySet())
+			.stream()
+			.collect(Collectors.toMap(Vigente::id, Vigente::stock)), cantidades, origen);
+	}
+
+	/** {@code hay}: el stock de cada insumo, que ya está bloqueado. */
+	private void mover(NegocioActivo negocio, Map<UUID, BigDecimal> hay, Map<UUID, BigDecimal> cantidades,
+			Origen origen) {
 		// Lo que se redondea a cero no es un movimiento.
 		Map<UUID, BigDecimal> ajustadas = cantidades.entrySet()
 			.stream()
@@ -335,18 +345,13 @@ public class ServicioStock {
 		if (ajustadas.isEmpty()) {
 			return;
 		}
-		ingredientes.buscar(n, ajustadas.keySet())
-			.stream()
-			.filter(i -> i.stock() != null)
-			.forEach(i -> entra(i.stock().add(ajustadas.get(i.id()))));
-		stock.mover(n, ajustadas, origen);
-		avisar(negocio, ingredientes.buscar(n, ajustadas.keySet()));
+		ajustadas.forEach((id, cantidad) -> entra(hay.get(id).add(cantidad)));
+		avisar(negocio, stock.mover(negocio.negocioId(), ajustadas, origen));
 	}
 
-	private void avisar(NegocioActivo negocio, List<Ingrediente> insumos) {
+	private void avisar(NegocioActivo negocio, List<StockCambiado.Estado> insumos) {
 		if (negocio.plan() == Plan.AVANZADO) {
-			eventos.publishEvent(new StockCambiado(negocio.negocioId(),
-					insumos.stream().map(i -> estado(i)).toList()));
+			eventos.publishEvent(new StockCambiado(negocio.negocioId(), insumos));
 		}
 	}
 

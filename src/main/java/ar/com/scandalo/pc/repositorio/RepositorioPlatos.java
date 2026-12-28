@@ -360,27 +360,26 @@ public class RepositorioPlatos {
 		if (platos.isEmpty()) {
 			return;
 		}
-		jdbc.sql("""
-				update public.platos p set costo_base_calculado = coalesce(d.costo, 0),
-				    precio_venta_sugerido = coalesce(d.sugerido, 0)
-				from unnest(cast(:ids as uuid[]), cast(:costos as numeric[]), cast(:sugeridos as numeric[]))
-				    as d (id, costo, sugerido)
-				where p.negocio_id = :negocio and p.id = d.id""")
-			.param("negocio", negocioId)
-			.param("ids", textos(platos, Plato::id))
-			.param("costos", textos(platos, p -> p.escandallo().costo()))
-			.param("sugeridos", textos(platos, p -> p.escandallo().precioSugerido()))
-			.update();
 		List<Renglon> renglones = platos.stream()
 			.flatMap(p -> p.escandallo().items().stream().map(i -> new Renglon(p.id(), i)))
 			.toList();
 		// Dos renglones con el mismo insumo, cantidad y unidad cuestan lo mismo.
 		jdbc.sql("""
+				with plato as (
+				    update public.platos p set costo_base_calculado = coalesce(d.costo, 0),
+				        precio_venta_sugerido = coalesce(d.sugerido, 0)
+				    from unnest(cast(:ids as uuid[]), cast(:totales as numeric[]), cast(:sugeridos as numeric[]))
+				        as d (id, costo, sugerido)
+				    where p.negocio_id = :negocio and p.id = d.id)
 				update public.plato_items i set costo_calculado_item = coalesce(d.costo, 0)
 				from unnest(cast(:platos as uuid[]), cast(:insumos as uuid[]), cast(:cantidades as numeric[]),
 				    cast(:unidades as text[]), cast(:costos as numeric[])) as d (plato, insumo, cantidad, unidad, costo)
 				where i.plato_id = d.plato and i.ingrediente_id = d.insumo and i.cantidad_bruta = d.cantidad
 				and i.unidad = d.unidad and i.costo_calculado_item <> coalesce(d.costo, 0)""")
+			.param("negocio", negocioId)
+			.param("ids", textos(platos, Plato::id))
+			.param("totales", textos(platos, p -> p.escandallo().costo()))
+			.param("sugeridos", textos(platos, p -> p.escandallo().precioSugerido()))
 			.param("platos", textos(renglones, Renglon::plato))
 			.param("insumos", textos(renglones, r -> r.item().insumo().id()))
 			.param("cantidades", textos(renglones, r -> r.item().cantidad()))

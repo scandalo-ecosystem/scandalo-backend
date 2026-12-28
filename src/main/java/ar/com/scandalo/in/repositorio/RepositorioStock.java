@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import ar.com.scandalo.in.dominio.MovimientoStock;
+import ar.com.scandalo.in.dominio.StockCambiado;
 import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.dominio.TipoMovimiento;
 import ar.com.scandalo.in.dominio.Unidad;
@@ -37,23 +38,25 @@ public class RepositorioStock {
 
 	/**
 	 * Suma cada cantidad, que puede ser negativa, y agrega su movimiento con lo que quedó. Junto con
-	 * {@link #vender}, es el único lugar que cambia el stock. Los insumos ya están bloqueados; la fecha es la del cambio, no la del inicio de la
-	 * transacción.
+	 * {@link #vender}, es el único lugar que cambia el stock. Los insumos ya están bloqueados; la fecha es la del
+	 * cambio, no la del inicio de la transacción. Devuelve cómo quedó cada insumo.
 	 */
-	public void mover(UUID negocioId, Map<UUID, BigDecimal> cantidades, Origen o) {
+	public List<StockCambiado.Estado> mover(UUID negocioId, Map<UUID, BigDecimal> cantidades, Origen o) {
 		List<Map.Entry<UUID, BigDecimal>> filas = List.copyOf(cantidades.entrySet());
-		jdbc.sql("""
+		return jdbc.sql("""
 				with d as (
 				    select * from unnest(cast(:ids as uuid[]), cast(:cantidades as numeric[])) as t (id, cantidad)),
 				cambiado as (
 				    update public.ingredientes i set stock_actual = i.stock_actual + d.cantidad
 				    from d where i.id = d.id and i.negocio_id = :negocio
-				    returning i.id, i.stock_actual, d.cantidad)
-				insert into public.movimientos_stock (negocio_id, ingrediente_id, comprobante_id, tipo_movimiento,
-				    cantidad, stock_resultante, motivo, usuario_id, fecha)
-				select :negocio, id, cast(:comprobante as uuid), :tipo, cantidad, stock_actual, :motivo, :usuario,
-				    clock_timestamp()
-				from cambiado""")
+				    returning i.id, i.nombre, i.unidad_medida, i.stock_actual, i.stock_minimo, d.cantidad),
+				movido as (
+				    insert into public.movimientos_stock (negocio_id, ingrediente_id, comprobante_id, tipo_movimiento,
+				        cantidad, stock_resultante, motivo, usuario_id, fecha)
+				    select :negocio, id, cast(:comprobante as uuid), :tipo, cantidad, stock_actual, :motivo, :usuario,
+				        clock_timestamp()
+				    from cambiado)
+				select id, nombre, unidad_medida, stock_actual, stock_minimo from cambiado""")
 			.param("negocio", negocioId)
 			.param("ids", filas.stream().map(f -> f.getKey().toString()).toArray(String[]::new))
 			.param("cantidades", filas.stream().map(f -> f.getValue().toPlainString()).toArray(String[]::new))
@@ -61,7 +64,10 @@ public class RepositorioStock {
 			.param("tipo", o.tipo().name())
 			.param("motivo", o.motivo())
 			.param("usuario", o.usuarioId())
-			.update();
+			.query((rs, n) -> new StockCambiado.Estado(rs.getObject("id", UUID.class), rs.getString("nombre"),
+					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("stock_actual"),
+					rs.getBigDecimal("stock_minimo")))
+			.list();
 	}
 
 	/**

@@ -145,19 +145,27 @@ try {
   const tardo = Math.round(performance.now() - comienzo);
   console.log(`\nRecálculo de 200 platos: ${tardo} ms (límite 5000) · respuesta ${recalculo.status} · ${costoPlatos() === antes ? 'NO cambiaron los costos' : 'costos cambiados'}`);
 
-  const factura = {
-    tipo: 'FACTURA', proveedorId: locales[0].proveedor, numero: `M-${Date.now()}`, total: 40000, yaEntro: false,
-    fecha: psql('select current_date - 1'),
-    items: cambios.slice(0, 20).map(({ id }, i) => ({ descripcion: `Renglón ${i}`, cantidad: 2, unidad: 'KG',
-      precio: 1000 + i, subtotal: 2000 + 2 * i, dudoso: false, excluido: false, ingredienteId: id })),
-  };
-  const inicioFactura = performance.now();
-  const confirmada = await fetch(`${url}/comprobantes/manuales/confirmar`, {
-    method: 'POST',
-    headers: { ...locales[0].cabeceras, 'Content-Type': 'application/json' },
-    body: JSON.stringify(factura),
-  });
-  console.log(`Confirmar una factura de 20 ítems: ${Math.round(performance.now() - inicioFactura)} ms · respuesta ${confirmada.status} ${confirmada.ok ? '' : await confirmada.text()}`);
+  // La primera va aparte: Java todavía no ejecutó ese camino.
+  for (const cuantos of [2, 20]) {
+    const tiempos = [];
+    for (let v = 0; v < 6; v++) {
+      const factura = {
+        tipo: 'FACTURA', proveedorId: locales[0].proveedor, numero: `M-${cuantos}-${v}-${Date.now()}`, total: 40000,
+        yaEntro: false, fecha: psql('select current_date - 1'),
+        items: cambios.slice(0, cuantos).map(({ id }, i) => ({ descripcion: `Renglón ${i}`, cantidad: 2, unidad: 'KG',
+          precio: 1000 + i + v * 100, subtotal: 2 * (1000 + i + v * 100), dudoso: false, excluido: false, ingredienteId: id })),
+      };
+      const inicio = performance.now();
+      const r = await fetch(`${url}/comprobantes/manuales/confirmar`, {
+        method: 'POST',
+        headers: { ...locales[0].cabeceras, 'Content-Type': 'application/json' },
+        body: JSON.stringify(factura),
+      });
+      tiempos.push(Math.round(performance.now() - inicio));
+      if (!r.ok) throw new Error(`Confirmar: ${r.status} ${await r.text()}`);
+    }
+    console.log(`Confirmar una factura de ${cuantos} ítems: ${percentil(tiempos.slice(1), 50)} ms (la primera, ${tiempos[0]} ms)`);
+  }
 
   console.log(`\n200 locales a la vez, una pantalla nueva cada ${PAUSA} s, durante ${SEGUNDOS} s`);
   const fin = performance.now() + SEGUNDOS * 1000;

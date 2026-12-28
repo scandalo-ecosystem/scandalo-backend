@@ -136,6 +136,15 @@ class GuardarEnTandaIntegracionTest {
 			.list()).containsExactly(0);
 	}
 
+	/** Confirmar se siente en la pantalla: cada consulta de más la demora 0,12 s. */
+	@Test
+	void confirmarHacePocasConsultas() {
+		assertThat(confirmar("B-1", insumos.subList(0, 2))).as("sin platos").isEqualTo(13);
+
+		crearPlato("Milanesa", insumos.subList(2, 4));
+		assertThat(confirmar("B-2", insumos.subList(2, 4))).as("con platos").isLessThanOrEqualTo(18);
+	}
+
 	@Test
 	void guardarUnaReceta() {
 		assertThat(crearPlato("Grande", insumos.subList(2, 22))).isEqualTo(crearPlato("Chico", insumos.subList(0, 2)));
