@@ -35,7 +35,7 @@ import ar.com.scandalo.rd.repositorio.RepositorioReportes.Facturado;
 @Service
 public class ServicioReportes {
 
-	private static final ZoneId ZONA = ZoneId.of("America/Argentina/Buenos_Aires");
+	static final ZoneId ZONA = ZoneId.of("America/Argentina/Buenos_Aires");
 
 	/** Proveedores con barra propia; el resto va en «Otros». */
 	private static final int BARRAS = 8;
@@ -103,11 +103,20 @@ public class ServicioReportes {
 		Periodo p = validar(negocio, periodo);
 		UUID n = negocio.negocioId();
 		String nombre = existente(reportes.nombreDePlato(n, id));
-		return new Detalle<>(nombre,
-				reportes.costos(n, id, p.comienzo(ZONA), p.fin(ZONA))
-					.stream()
-					.map(c -> new CostoRegistrado(enPeriodo(c.fecha(), p), c.costo(), c.margen()))
-					.toList());
+		return new Detalle<>(nombre, costos(n, id, p).getOrDefault(id, List.of()));
+	}
+
+	/** Los puntos de todos los platos, para la planilla (RD-4). */
+	@Transactional(readOnly = true)
+	public Map<UUID, List<CostoRegistrado>> costos(NegocioActivo negocio, String periodo) {
+		return costos(negocio.negocioId(), null, validar(negocio, periodo));
+	}
+
+	private Map<UUID, List<CostoRegistrado>> costos(UUID negocioId, UUID platoId, Periodo p) {
+		Map<UUID, List<CostoRegistrado>> costos = reportes.costos(negocioId, platoId, p.comienzo(ZONA), p.fin(ZONA));
+		costos.values()
+			.forEach(cs -> cs.replaceAll(c -> new CostoRegistrado(enPeriodo(c.fecha(), p), c.costo(), c.margen())));
+		return costos;
 	}
 
 	@Transactional(readOnly = true)
@@ -115,20 +124,27 @@ public class ServicioReportes {
 		Periodo p = validar(negocio, periodo);
 		UUID n = negocio.negocioId();
 		String nombre = existente(reportes.nombreDeInsumo(n, id));
-		return new Detalle<>(nombre,
-				reportes.precios(n, id, p.comienzo(ZONA), p.fin(ZONA))
-					.stream()
-					.map(r -> new PrecioRegistrado(enPeriodo(r.fecha(), p), r.precio()))
-					.toList());
+		return new Detalle<>(nombre, precios(n, id, p).getOrDefault(id, List.of()));
+	}
+
+	/** Los puntos de todos los insumos, para la planilla (RD-4). */
+	@Transactional(readOnly = true)
+	public Map<UUID, List<PrecioRegistrado>> precios(NegocioActivo negocio, String periodo) {
+		return precios(negocio.negocioId(), null, validar(negocio, periodo));
+	}
+
+	private Map<UUID, List<PrecioRegistrado>> precios(UUID negocioId, UUID insumoId, Periodo p) {
+		Map<UUID, List<PrecioRegistrado>> precios = reportes.precios(negocioId, insumoId, p.comienzo(ZONA),
+				p.fin(ZONA));
+		precios.values().forEach(rs -> rs.replaceAll(r -> new PrecioRegistrado(enPeriodo(r.fecha(), p), r.precio())));
+		return precios;
 	}
 
 	@Transactional(readOnly = true)
 	public Compras compras(NegocioActivo negocio, String periodo) {
 		Periodo p = validar(negocio, periodo);
 		List<Facturado> facturado = reportes.facturado(negocio.negocioId(), null, p);
-		Map<UUID, List<Renglon>> renglones = reportes.renglones(negocio.negocioId(), null, p)
-			.stream()
-			.collect(Collectors.groupingBy(Renglon::proveedorId));
+		Map<UUID, List<Renglon>> renglones = porProveedor(negocio.negocioId(), p);
 		return new Compras(p.desde(), p.hasta(), sumar(facturado), barras(facturado), facturado.stream().map(f -> {
 			ComprasDeProveedor compras = ComprasDeProveedor.de(renglones.getOrDefault(f.id(), List.of()));
 			return new Proveedor(f.id(), f.nombre(), f.facturas(), f.monto(), compras.insumos().size(),
@@ -142,7 +158,26 @@ public class ServicioReportes {
 		UUID n = negocio.negocioId();
 		String nombre = existente(reportes.nombreDeProveedor(n, id));
 		BigDecimal total = sumar(reportes.facturado(n, id, p));
-		ComprasDeProveedor compras = ComprasDeProveedor.de(reportes.renglones(n, id, p));
+		return detalle(nombre, total, reportes.renglones(n, id, p));
+	}
+
+	/** El detalle de todos, en el orden de {@link #compras}, para la planilla (RD-4). */
+	@Transactional(readOnly = true)
+	public List<DetalleProveedor> proveedores(NegocioActivo negocio, String periodo) {
+		Periodo p = validar(negocio, periodo);
+		Map<UUID, List<Renglon>> renglones = porProveedor(negocio.negocioId(), p);
+		return reportes.facturado(negocio.negocioId(), null, p)
+			.stream()
+			.map(f -> detalle(f.nombre(), f.monto(), renglones.getOrDefault(f.id(), List.of())))
+			.toList();
+	}
+
+	private Map<UUID, List<Renglon>> porProveedor(UUID negocioId, Periodo p) {
+		return reportes.renglones(negocioId, null, p).stream().collect(Collectors.groupingBy(Renglon::proveedorId));
+	}
+
+	private static DetalleProveedor detalle(String nombre, BigDecimal total, List<Renglon> renglones) {
+		ComprasDeProveedor compras = ComprasDeProveedor.de(renglones);
 		return new DetalleProveedor(nombre, total, compras.insumos(), total.subtract(compras.montoDeInsumos()));
 	}
 

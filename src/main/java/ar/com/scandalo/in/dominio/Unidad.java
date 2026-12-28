@@ -25,6 +25,17 @@ public enum Unidad {
 		this.potencia = potencia;
 	}
 
+	/** Como la ve el usuario. */
+	public String simbolo() {
+		return switch (this) {
+			case KG -> "kg";
+			case G -> "g";
+			case L -> "L";
+			case ML -> "ml";
+			case UNIDAD -> "unidad";
+		};
+	}
+
 	public boolean esCompatible(Unidad otra) {
 		return magnitud == otra.magnitud;
 	}

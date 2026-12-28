@@ -6,10 +6,14 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -100,40 +104,44 @@ public class RepositorioReportes {
 			.list();
 	}
 
-	/** El que regía al comienzo, si había, y los que siguieron; el más viejo primero. */
-	public List<CostoRegistrado> costos(UUID negocioId, UUID platoId, Instant comienzo, Instant fin) {
+	/** De cada plato, el que regía al comienzo, si había, y los que siguieron; {@code platoId} null trae todos. */
+	public Map<UUID, List<CostoRegistrado>> costos(UUID negocioId, UUID platoId, Instant comienzo, Instant fin) {
 		return jdbc.sql("""
-				select h.fecha_registro, h.costo_porcion, h.margen_real_pct
-				from public.historial_costos_plato h join public.platos p on p.id = h.plato_id
-				where p.negocio_id = :negocio and p.id = :id and h.fecha_registro < :fin
-				and h.fecha_registro >= coalesce((select max(v.fecha_registro) from public.historial_costos_plato v
-				    where v.plato_id = p.id and v.fecha_registro < :comienzo), :comienzo)
+				select p.id, h.fecha_registro, h.costo_porcion, h.margen_real_pct
+				from public.platos p
+				cross join lateral (select coalesce(max(v.fecha_registro), :comienzo) as fecha
+				    from public.historial_costos_plato v
+				    where v.plato_id = p.id and v.fecha_registro < :comienzo) desde
+				join public.historial_costos_plato h on h.plato_id = p.id
+				    and h.fecha_registro >= desde.fecha and h.fecha_registro < :fin
+				where p.negocio_id = :negocio and (cast(:id as uuid) is null or p.id = :id)
 				order by h.fecha_registro, h.id""")
 			.param("negocio", negocioId)
 			.param("id", platoId)
 			.param("comienzo", comienzo.atOffset(ZoneOffset.UTC))
 			.param("fin", fin.atOffset(ZoneOffset.UTC))
-			.query((rs, n) -> new CostoRegistrado(instante(rs, "fecha_registro"), rs.getBigDecimal("costo_porcion"),
-					rs.getBigDecimal("margen_real_pct")))
-			.list();
+			.query(porId(rs -> new CostoRegistrado(instante(rs, "fecha_registro"), rs.getBigDecimal("costo_porcion"),
+					rs.getBigDecimal("margen_real_pct"))));
 	}
 
 	/** Igual que {@link #costos}, con los precios que no se anularon. */
-	public List<PrecioRegistrado> precios(UUID negocioId, UUID insumoId, Instant comienzo, Instant fin) {
+	public Map<UUID, List<PrecioRegistrado>> precios(UUID negocioId, UUID insumoId, Instant comienzo, Instant fin) {
 		return jdbc.sql("""
-				select h.fecha_registro, h.precio_unitario
-				from public.historial_precios h join public.ingredientes i on i.id = h.ingrediente_id
-				where i.negocio_id = :negocio and i.id = :id and not h.anulado and h.fecha_registro < :fin
-				and h.fecha_registro >= coalesce((select max(v.fecha_registro) from public.historial_precios v
-				    where v.ingrediente_id = i.id and not v.anulado and v.fecha_registro < :comienzo), :comienzo)
+				select i.id, h.fecha_registro, h.precio_unitario
+				from public.ingredientes i
+				cross join lateral (select coalesce(max(v.fecha_registro), :comienzo) as fecha
+				    from public.historial_precios v
+				    where v.ingrediente_id = i.id and not v.anulado and v.fecha_registro < :comienzo) desde
+				join public.historial_precios h on h.ingrediente_id = i.id and not h.anulado
+				    and h.fecha_registro >= desde.fecha and h.fecha_registro < :fin
+				where i.negocio_id = :negocio and (cast(:id as uuid) is null or i.id = :id)
 				order by h.fecha_registro, h.id""")
 			.param("negocio", negocioId)
 			.param("id", insumoId)
 			.param("comienzo", comienzo.atOffset(ZoneOffset.UTC))
 			.param("fin", fin.atOffset(ZoneOffset.UTC))
-			.query((rs, n) -> new PrecioRegistrado(instante(rs, "fecha_registro"),
-					rs.getBigDecimal("precio_unitario")))
-			.list();
+			.query(porId(rs -> new PrecioRegistrado(instante(rs, "fecha_registro"),
+					rs.getBigDecimal("precio_unitario"))));
 	}
 
 	/** Facturas confirmadas por fecha de emisión, de mayor a menor monto; {@code proveedorId} null trae todos. */
@@ -194,6 +202,22 @@ public class RepositorioReportes {
 
 	private Optional<String> nombre(String consulta, UUID negocioId, UUID id) {
 		return jdbc.sql(consulta).param("negocio", negocioId).param("id", id).query(String.class).optional();
+	}
+
+	private interface Lector<T> {
+
+		T leer(ResultSet rs) throws SQLException;
+
+	}
+
+	private static <T> ResultSetExtractor<Map<UUID, List<T>>> porId(Lector<T> lector) {
+		return rs -> {
+			Map<UUID, List<T>> grupos = new LinkedHashMap<>();
+			while (rs.next()) {
+				grupos.computeIfAbsent(rs.getObject("id", UUID.class), id -> new ArrayList<>()).add(lector.leer(rs));
+			}
+			return grupos;
+		};
 	}
 
 	private static Instant instante(ResultSet rs, String columna) throws SQLException {

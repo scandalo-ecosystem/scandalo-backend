@@ -22,7 +22,9 @@ public class CorsConfig implements WebMvcConfigurer {
 		registry.addMapping("/**")
 			.allowedOrigins(origenes.toArray(String[]::new))
 			.allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE")
-			.allowedHeaders("Authorization", "Content-Type", "X-Negocio-Id");
+			.allowedHeaders("Authorization", "Content-Type", "X-Negocio-Id")
+			// La web guarda las descargas con el nombre que les puso el backend (RD-4).
+			.exposedHeaders("Content-Disposition");
 	}
 
 }

@@ -1,16 +1,30 @@
 package ar.com.scandalo.rd.controlador;
 
+import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -91,6 +105,48 @@ class ReportesIntegracionTest {
 
 	private void contiene(String camino, String json) {
 		assertThat(ver(resto, camino)).hasStatusOk().bodyJson().isLenientlyEqualTo(json);
+	}
+
+	/** Las hojas del Excel, leídas con otra biblioteca; los números y las fechas, sin su formato. */
+	private Map<String, List<List<Object>>> excel(UUID negocio, String camino) {
+		MvcTestResult r = ver(negocio, camino + (camino.contains("?") ? "&" : "?") + "formato=xlsx");
+		assertThat(r).hasStatusOk();
+		Map<String, List<List<Object>>> hojas = new LinkedHashMap<>();
+		try (XSSFWorkbook libro = new XSSFWorkbook(
+				new ByteArrayInputStream(r.getResponse().getContentAsByteArray()))) {
+			for (Sheet hoja : libro) {
+				List<List<Object>> filas = new ArrayList<>();
+				for (Row fila : hoja) {
+					List<Object> celdas = new ArrayList<>();
+					for (int c = 0; c < fila.getLastCellNum(); c++) {
+						celdas.add(valor(fila.getCell(c)));
+					}
+					filas.add(celdas);
+				}
+				hojas.put(hoja.getSheetName(), filas);
+			}
+		}
+		catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+		return hojas;
+	}
+
+	private static Object valor(Cell celda) {
+		if (celda == null) {
+			return null;
+		}
+		return switch (celda.getCellType()) {
+			case STRING -> celda.getStringCellValue();
+			case NUMERIC -> DateUtil.isCellDateFormatted(celda) ? celda.getLocalDateTimeCellValue()
+					: (Object) celda.getNumericCellValue();
+			case BLANK -> null;
+			default -> throw new IllegalStateException("Celda inesperada: " + celda.getCellType());
+		};
+	}
+
+	private String dia(LocalDate dia) {
+		return dia.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
 	}
 
 	private UUID insumo(String nombre, String unidad) {
@@ -353,6 +409,101 @@ class ReportesIntegracionTest {
 	}
 
 	@Test
+	void rd4ExcelDeCostosYMargenes() {
+		UUID mila = plato("Milanesa");
+		costo(mila, "5836.80", "59.8", mes.minusDays(20));
+		costo(mila, "7296", "49.7", mes.plusDays(5));
+		UUID agua = plato("Agua");
+		costo(agua, "100", null, mes.plusDays(9));
+		LocalDate ultimo = mes.plusMonths(1).minusDays(1);
+
+		Map<String, List<List<Object>>> hojas = excel(resto, PLATOS + ANTERIOR);
+		assertThat(hojas).containsOnlyKeys("Resumen", "Detalle");
+		assertThat(hojas.get("Resumen")).containsExactly(List.of("Reporte", "Costos y márgenes por plato"),
+				List.of("Negocio", "Donato"), List.of("Período", "Del " + dia(mes) + " al " + dia(ultimo)),
+				List.of("Moneda", "ARS"),
+				List.of("Plato", "Estado", "Con datos desde", "Costo al comienzo", "Costo", "Variación",
+						"Margen al comienzo", "Margen", "Diferencia (puntos)"),
+				asList("Milanesa", "Activo", null, 5836.8, 7296.0, 0.25, 0.598, 0.497, -10.1),
+				asList("Agua", "Activo", mes.plusDays(9).atTime(12, 0), 100.0, 100.0, 0.0));
+		assertThat(hojas.get("Detalle")).containsExactly(List.of("Plato", "Desde el", "Costo", "Margen"),
+				List.of("Milanesa", mes.atStartOfDay(), 5836.8, 0.598),
+				List.of("Milanesa", mes.plusDays(5).atTime(12, 0), 7296.0, 0.497),
+				List.of("Agua", mes.plusDays(9).atTime(12, 0), 100.0));
+
+		MvcTestResult r = ver(resto, PLATOS + ANTERIOR + "&formato=xlsx");
+		assertThat(r).hasContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+			.hasHeader("Content-Disposition",
+					"attachment; filename=\"costos-margenes_" + mes + "_" + ultimo + ".xlsx\"");
+	}
+
+	@Test
+	void rd4ExcelDePreciosConNombresQueParecenFormulas() {
+		UUID raro = insumo("=1+1", "KG");
+		precio(raro, "8000", mes.minusDays(1), false);
+		precio(raro, "9000", mes.plusDays(2), false);
+		precio(raro, "20000", mes.plusDays(3), true);
+		precio(raro, "10000", mes.plusDays(4), false);
+		precio(insumo("Sal & <pimienta>", "G"), "0.50", mes.minusDays(1), false);
+
+		Map<String, List<List<Object>>> hojas = excel(resto, INSUMOS + ANTERIOR);
+		assertThat(hojas.get("Resumen")).contains(asList("=1+1", "kg", null, 8000.0, 10000.0, 0.25),
+				asList("Sal & <pimienta>", "g", null, 0.5, 0.5, 0.0));
+		assertThat(hojas.get("Detalle")).containsExactly(List.of("Insumo", "Unidad", "Desde el", "Precio"),
+				List.of("=1+1", "kg", mes.atStartOfDay(), 8000.0),
+				List.of("=1+1", "kg", mes.plusDays(2).atTime(12, 0), 9000.0),
+				List.of("=1+1", "kg", mes.plusDays(4).atTime(12, 0), 10000.0),
+				List.of("Sal & <pimienta>", "g", mes.atStartOfDay(), 0.5));
+	}
+
+	@Test
+	void rd4ExcelDeComprasCierraConElTotal() {
+		UUID lacteos = proveedor("Lácteos del Sur");
+		UUID queso = insumo("Queso", "KG");
+		item(factura(lacteos, "9000", mes.minusDays(2)), queso, "1", "KG", "8000", "8000");
+		UUID uno = factura(lacteos, "25000", mes);
+		item(uno, queso, "2500", "G", "8.80", "22000");
+		factura(proveedor("Solo total"), "500", mes);
+		item(factura(proveedor("Sin IVA"), "100", mes), queso, "1", "KG", "100", "100");
+
+		Map<String, List<List<Object>>> hojas = excel(resto, COMPRAS + ANTERIOR);
+		assertThat(hojas.get("Resumen")).endsWith(
+				List.of("Proveedor", "Monto", "Facturas", "Insumos", "Variación de precios"),
+				List.of("Lácteos del Sur", 25000.0, 1.0, 1.0, 0.1), List.of("Solo total", 500.0, 1.0, 0.0),
+				List.of("Sin IVA", 100.0, 1.0, 1.0), List.of("Total", 25600.0));
+		assertThat(hojas.get("Detalle")).containsExactly(
+				List.of("Proveedor", "Insumo", "Cantidad", "Unidad", "Monto", "Variación"),
+				List.of("Lácteos del Sur", "Queso", 2.5, "kg", 22000.0, 0.1),
+				asList("Lácteos del Sur", "IVA y otros conceptos", null, null, 3000.0),
+				asList("Solo total", "IVA y otros conceptos", null, null, 500.0),
+				List.of("Sin IVA", "Queso", 1.0, "kg", 100.0));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { PLATOS, INSUMOS, COMPRAS })
+	void rd4SinDatosInvalidosRolPlanYOtroNegocio(String tipo) {
+		costo(plato("Milanesa"), "3000", "70", mes);
+		UUID queso = insumo("Queso", "KG");
+		precio(queso, "8000", mes, false);
+		item(factura(proveedor("Lácteos"), "1000", mes), queso, "1", "KG", "1000", "1000");
+		assertThat(excel(resto, tipo + ANTERIOR)).hasSize(2);
+		Map<String, List<List<Object>>> vacio = excel(negocio(), tipo + ANTERIOR);
+		assertThat(vacio).containsOnlyKeys("Resumen");
+		assertThat(vacio.get("Resumen")).hasSize(5).endsWith(List.of("No hay datos en este período."));
+
+		String descarga = tipo + "?formato=xlsx";
+		assertThat(ver(resto, tipo + "?formato=pdf")).hasStatus(400);
+		assertThat(ver(resto, descarga + "&periodo=siempre")).hasStatus(400);
+		rol("ENCARGADO");
+		assertThat(ver(resto, descarga)).hasStatusOk();
+		rol("COCINERO");
+		assertThat(ver(resto, descarga)).hasStatus(403);
+		rol("DUENO");
+		jdbc.sql("update public.negocios set plan = 'BASICO' where id = :n").param("n", resto).update();
+		assertThat(ver(resto, descarga)).hasStatus(403);
+	}
+
+	@Test
 	void rnf01UnAnoDeDatosEnMenosDe2Segundos() {
 		jdbc.sql("""
 				with i as (insert into public.ingredientes (negocio_id, nombre, unidad_medida)
@@ -382,6 +533,14 @@ class ReportesIntegracionTest {
 			Duration tardo = Duration.ofNanos(System.nanoTime() - inicio);
 			System.out.println("RNF-01 " + tipo + ": " + tardo.toMillis() + " ms");
 			assertThat(respuesta).hasStatusOk().bodyJson().extractingPath("$.filas").asArray().isNotEmpty();
+			assertThat(tardo).isLessThan(Duration.ofSeconds(2));
+
+			inicio = System.nanoTime();
+			respuesta = ver(resto, tipo + "?periodo=12-meses&formato=xlsx");
+			tardo = Duration.ofNanos(System.nanoTime() - inicio);
+			System.out.println("RNF-01 " + tipo + " en Excel: " + tardo.toMillis() + " ms, "
+					+ respuesta.getResponse().getContentAsByteArray().length / 1024 + " KB");
+			assertThat(respuesta).hasStatusOk();
 			assertThat(tardo).isLessThan(Duration.ofSeconds(2));
 		}
 	}
