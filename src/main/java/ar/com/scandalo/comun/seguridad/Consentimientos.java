@@ -3,6 +3,7 @@ package ar.com.scandalo.comun.seguridad;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -34,14 +35,19 @@ public class Consentimientos {
 	 * aceptación guardada es de quien hizo aquel registro, no de la persona dueña del correo.
 	 */
 	public boolean pendiente(Jwt jwt) {
+		return pendiente(jwt, () -> jdbc.sql("select exists (select 1 from public.usuarios where id = :id)")
+			.param("id", UUID.fromString(jwt.getSubject()))
+			.query(Boolean.class)
+			.single());
+	}
+
+	/** @param existe si la persona ya tiene fila en USUARIOS */
+	static boolean pendiente(Jwt jwt, BooleanSupplier existe) {
 		Map<String, Object> metadatos = jwt.getClaimAsMap("user_metadata");
 		if (metadatos != null && metadatos.get(CLAVE) instanceof String) {
 			return false;
 		}
-		return soloGoogle(jwt) || !jdbc.sql("select exists (select 1 from public.usuarios where id = :id)")
-			.param("id", UUID.fromString(jwt.getSubject()))
-			.query(Boolean.class)
-			.single();
+		return soloGoogle(jwt) || !existe.getAsBoolean();
 	}
 
 	/** Formas de ingreso de la cuenta («email», «google»); la persona no las puede modificar. */

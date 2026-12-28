@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import ar.com.scandalo.comun.seguridad.RepositorioControles;
+
 /**
  * Registra el resolvedor del negocio activo en Spring MVC. El repositorio se pide al resolver, para
  * que las pruebas de controlador que no lo usan no tengan que cargarlo.
@@ -14,15 +16,15 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class NegocioActivoConfig implements WebMvcConfigurer {
 
-	private final ObjectProvider<RepositorioMembresias> membresias;
+	private final ObjectProvider<RepositorioControles> controles;
 
-	public NegocioActivoConfig(ObjectProvider<RepositorioMembresias> membresias) {
-		this.membresias = membresias;
+	public NegocioActivoConfig(ObjectProvider<RepositorioControles> controles) {
+		this.controles = controles;
 	}
 
 	@Override
 	public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
-		resolvers.add(new ResolvedorNegocioActivo(membresias::getObject));
+		resolvers.add(new ResolvedorNegocioActivo(controles::getObject));
 	}
 
 }

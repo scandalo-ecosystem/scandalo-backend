@@ -1,7 +1,6 @@
 package ar.com.scandalo.comun.negocio;
 
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Supplier;
 
 import org.springframework.core.MethodParameter;
@@ -13,6 +12,9 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 
 import ar.com.scandalo.comun.error.ErrorDeNegocio;
+import ar.com.scandalo.comun.seguridad.Controles;
+import ar.com.scandalo.comun.seguridad.RepositorioControles;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Arma el {@link NegocioActivo} con la cabecera X-Negocio-Id y el usuario del JWT. Sin cabecera
@@ -27,10 +29,10 @@ public class ResolvedorNegocioActivo implements HandlerMethodArgumentResolver {
 	/** Detalle del 403: la web vuelve a pedir la lista de negocios (CU-05, S-2). */
 	public static final String SIN_ACCESO = "sin_acceso";
 
-	private final Supplier<RepositorioMembresias> membresias;
+	private final Supplier<RepositorioControles> controles;
 
-	public ResolvedorNegocioActivo(Supplier<RepositorioMembresias> membresias) {
-		this.membresias = membresias;
+	public ResolvedorNegocioActivo(Supplier<RepositorioControles> controles) {
+		this.controles = controles;
 	}
 
 	@Override
@@ -41,19 +43,16 @@ public class ResolvedorNegocioActivo implements HandlerMethodArgumentResolver {
 	@Override
 	public NegocioActivo resolveArgument(MethodParameter parametro, ModelAndViewContainer mav,
 			NativeWebRequest solicitud, WebDataBinderFactory binder) {
-		UUID negocio = leer(solicitud.getHeader(NegocioActivo.CABECERA));
-		Jwt jwt = (Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-		return membresias.get().buscar(UUID.fromString(jwt.getSubject()), negocio)
-			.orElseThrow(() -> new ErrorDeNegocio(403, NEGOCIO_AJENO, List.of(SIN_ACCESO)));
-	}
-
-	private static UUID leer(String valor) {
-		try {
-			return UUID.fromString(valor.strip());
-		}
-		catch (RuntimeException e) {
+		HttpServletRequest pedido = solicitud.getNativeRequest(HttpServletRequest.class);
+		if (Controles.negocio(pedido) == null) {
 			throw new ErrorDeNegocio(400, SIN_NEGOCIO);
 		}
+		Jwt jwt = (Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+		NegocioActivo negocio = Controles.de(pedido, jwt, controles.get()).negocio();
+		if (negocio == null) {
+			throw new ErrorDeNegocio(403, NEGOCIO_AJENO, List.of(SIN_ACCESO));
+		}
+		return negocio;
 	}
 
 }

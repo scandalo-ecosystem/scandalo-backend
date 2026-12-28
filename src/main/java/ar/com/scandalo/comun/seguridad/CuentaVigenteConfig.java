@@ -2,7 +2,6 @@ package ar.com.scandalo.comun.seguridad;
 
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
@@ -29,15 +28,11 @@ public class CuentaVigenteConfig implements WebMvcConfigurer {
 
 	private static final Set<String> SIN_CONSENTIMIENTO = Set.of("/me/consentimiento", "/auth/salir");
 
-	private final ObjectProvider<CuentasEliminadas> cuentas;
-
-	private final ObjectProvider<Consentimientos> consentimientos;
+	private final ObjectProvider<RepositorioControles> controles;
 
 	/** Con ObjectProvider, las pruebas de controlador no tienen que cargar el repositorio. */
-	public CuentaVigenteConfig(ObjectProvider<CuentasEliminadas> cuentas,
-			ObjectProvider<Consentimientos> consentimientos) {
-		this.cuentas = cuentas;
-		this.consentimientos = consentimientos;
+	public CuentaVigenteConfig(ObjectProvider<RepositorioControles> controles) {
+		this.controles = controles;
 	}
 
 	@Override
@@ -47,18 +42,16 @@ public class CuentaVigenteConfig implements WebMvcConfigurer {
 			public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) {
 				Authentication a = SecurityContextHolder.getContext().getAuthentication();
 				if (a != null && a.getPrincipal() instanceof Jwt jwt) {
-					cuentas.ifAvailable(c -> {
-						if (c.eliminada(UUID.fromString(jwt.getSubject()))) {
+					controles.ifAvailable(r -> {
+						Controles c = Controles.de(req, jwt, r);
+						if (c.eliminada()) {
 							throw new ErrorDeNegocio(401, CUENTA_ELIMINADA);
 						}
+						if (!SIN_CONSENTIMIENTO.contains(req.getRequestURI())
+								&& Consentimientos.pendiente(jwt, c::existe)) {
+							throw new ErrorDeNegocio(403, Consentimientos.MENSAJE, List.of(Consentimientos.FALTA));
+						}
 					});
-					if (!SIN_CONSENTIMIENTO.contains(req.getRequestURI())) {
-						consentimientos.ifAvailable(c -> {
-							if (c.pendiente(jwt)) {
-								throw new ErrorDeNegocio(403, Consentimientos.MENSAJE, List.of(Consentimientos.FALTA));
-							}
-						});
-					}
 				}
 				return true;
 			}
