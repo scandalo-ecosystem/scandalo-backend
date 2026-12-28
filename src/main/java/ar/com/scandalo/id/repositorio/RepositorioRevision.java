@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.core.simple.JdbcClient.StatementSpec;
 import org.springframework.stereotype.Repository;
 
 import ar.com.scandalo.id.dominio.EstadoComprobante;
@@ -32,6 +33,21 @@ public class RepositorioRevision {
 
 	/** Renglones de compras anteriores que se miran para sugerir. */
 	private static final int COMPRAS_MIRADAS = 1000;
+
+	/** Los renglones de :ids y las demás columnas, para el comprobante que está en la tabla de %s. */
+	private static final String RENGLONES = """
+			insert into public.comprobante_items (id, comprobante_id, ingrediente_id, descripcion, cantidad, unidad,
+			    precio_unitario, subtotal, dudoso, excluido)
+			select d.id, c.id, d.ingrediente, d.descripcion, d.cantidad, d.unidad, d.precio, d.subtotal, d.dudoso,
+			       d.excluido
+			from %s c, unnest(cast(:ids as uuid[]), cast(:ingredientes as uuid[]), cast(:descripciones as text[]),
+			    cast(:cantidades as numeric[]), cast(:unidades as text[]), cast(:precios as numeric[]),
+			    cast(:subtotales as numeric[]), cast(:dudosos as boolean[]), cast(:excluidos as boolean[]))
+			    as d (id, ingrediente, descripcion, cantidad, unidad, precio, subtotal, dudoso, excluido)""";
+
+	private static final String ESTADO = "case when cast(:confirma as uuid) is null then 'POR_REVISAR' else 'CONFIRMADO' end";
+
+	private static final String CONFIRMADO_AT = "case when cast(:confirma as uuid) is not null then now() end";
 
 	/**
 	 * {@code proveedorLeido}, {@code cuitLeido}, {@code impuestos} y {@code dudas} vienen de la lectura;
@@ -167,82 +183,63 @@ public class RepositorioRevision {
 			.list();
 	}
 
-	/** Comprobante vacío, sin archivo ni tarea de lectura (ID-4). */
-	public UUID insertarManual(UUID negocioId, TipoComprobante tipo) {
-		return jdbc.sql("""
-				insert into public.comprobantes (negocio_id, tipo, estado, origen)
-				values (:negocio, :tipo, 'POR_REVISAR', 'MANUAL') returning id""")
-			.param("negocio", negocioId)
-			.param("tipo", tipo.name())
+	/**
+	 * Comprobante cargado a mano, sin archivo ni tarea de lectura (ID-4). Queda confirmado si viene quién lo
+	 * confirma, y por revisar si es null. Si hay otro confirmado igual, la base lanza DuplicateKeyException (ID-3.1).
+	 */
+	public UUID insertar(UUID negocioId, DatosGuardados d, List<ItemRevisado> items, UUID confirma) {
+		return conDatos("""
+				with nuevo as (
+				    insert into public.comprobantes (negocio_id, tipo, proveedor_id, numero_comprobante, fecha_emision,
+				        monto_total, pedido_id, origen, estado, confirmado_por, confirmado_at)
+				    values (:negocio, :tipo, cast(:proveedor as uuid), :numero, cast(:fecha as date), :total,
+				        cast(:pedido as uuid), 'MANUAL', %s, cast(:confirma as uuid), %s)
+				    returning id),
+				renglones as (%s)
+				select id from nuevo""".formatted(ESTADO, CONFIRMADO_AT, RENGLONES.formatted("nuevo")), negocioId, d, items,
+				confirma)
 			.query(UUID.class)
 			.single();
 	}
 
 	/**
-	 * Uno «Con error» pasa a «Por revisar» y cuenta como cargado a mano (ID-2.2). Reemplaza el encabezado, las
-	 * dudas que siguen sin resolver y todos los renglones.
+	 * Reemplaza el encabezado, las dudas que siguen sin resolver y todos los renglones. Uno «Con error» cuenta como
+	 * cargado a mano (ID-2.2). Queda confirmado o por revisar igual que en {@link #insertar}.
 	 */
-	public void guardar(UUID negocioId, UUID id, DatosGuardados d, List<ItemRevisado> items) {
-		jdbc.sql("""
+	public void guardar(UUID negocioId, UUID id, DatosGuardados d, List<ItemRevisado> items, UUID confirma) {
+		conDatos("""
+				with propio as (
+				    select id, tarea_ocr_id from public.comprobantes where negocio_id = :negocio and id = :id),
+				dudas as (
+				    update public.tareas_ocr
+				    set resultado = jsonb_set(coalesce(resultado, '{}'), '{dudas}', to_jsonb(string_to_array(:dudas, ',')))
+				    where negocio_id = :negocio and id = (select tarea_ocr_id from propio)),
+				anteriores as (
+				    delete from public.comprobante_items where comprobante_id in (select id from propio)),
+				renglones as (%s)
 				update public.comprobantes
 				set tipo = :tipo, proveedor_id = cast(:proveedor as uuid), numero_comprobante = :numero,
-				    fecha_emision = cast(:fecha as date), monto_total = :total, estado = 'POR_REVISAR',
-				    pedido_id = cast(:pedido as uuid),
-				    origen = case when estado = 'CON_ERROR' then 'MANUAL' else origen end
-				where negocio_id = :negocio and id = :id""")
-			.param("negocio", negocioId)
+				    fecha_emision = cast(:fecha as date), monto_total = :total, pedido_id = cast(:pedido as uuid),
+				    origen = case when estado = 'CON_ERROR' then 'MANUAL' else origen end, estado = %s,
+				    confirmado_por = cast(:confirma as uuid), confirmado_at = %s
+				where negocio_id = :negocio and id = :id"""
+			.formatted(RENGLONES.formatted("propio"), ESTADO, CONFIRMADO_AT), negocioId, d, items, confirma)
 			.param("id", id)
+			.param("dudas", String.join(",", d.dudas()))
+			.update();
+	}
+
+	private StatementSpec conDatos(String sql, UUID negocioId, DatosGuardados d, List<ItemRevisado> items,
+			UUID confirma) {
+		return jdbc.sql(sql)
+			.param("negocio", negocioId)
 			.param("tipo", d.tipo().name())
 			.param("proveedor", d.proveedorId())
 			.param("numero", d.numero())
 			.param("fecha", d.fecha())
 			.param("total", d.total())
 			.param("pedido", d.pedidoId())
-			.update();
-		jdbc.sql("""
-				update public.tareas_ocr
-				set resultado = jsonb_set(coalesce(resultado, '{}'), '{dudas}', to_jsonb(string_to_array(:dudas, ',')))
-				where negocio_id = :negocio
-				and id = (select tarea_ocr_id from public.comprobantes where negocio_id = :negocio and id = :id)""")
-			.param("negocio", negocioId)
-			.param("id", id)
-			.param("dudas", String.join(",", d.dudas()))
-			.update();
-		jdbc.sql("""
-				delete from public.comprobante_items where comprobante_id in
-				(select id from public.comprobantes where negocio_id = :negocio and id = :id)""")
-			.param("negocio", negocioId)
-			.param("id", id)
-			.update();
-		insertar(negocioId, id, items);
-	}
-
-	/** Si hay otro confirmado igual, la base lanza DuplicateKeyException (ID-3.1). */
-	public void confirmar(UUID negocioId, UUID id, UUID usuarioId) {
-		jdbc.sql("""
-				update public.comprobantes
-				set estado = 'CONFIRMADO', confirmado_por = :usuario, confirmado_at = now()
-				where negocio_id = :negocio and id = :id""")
-			.param("negocio", negocioId)
-			.param("id", id)
-			.param("usuario", usuarioId)
-			.update();
-	}
-
-	private void insertar(UUID negocioId, UUID comprobanteId, List<ItemRevisado> items) {
-		jdbc.sql("""
-				insert into public.comprobante_items (id, comprobante_id, ingrediente_id, descripcion, cantidad, unidad,
-				    precio_unitario, subtotal, dudoso, excluido)
-				select d.id, c.id, d.ingrediente, d.descripcion, d.cantidad, d.unidad, d.precio, d.subtotal, d.dudoso,
-				       d.excluido
-				from public.comprobantes c, unnest(cast(:ids as uuid[]), cast(:ingredientes as uuid[]),
-				    cast(:descripciones as text[]), cast(:cantidades as numeric[]), cast(:unidades as text[]),
-				    cast(:precios as numeric[]), cast(:subtotales as numeric[]), cast(:dudosos as boolean[]),
-				    cast(:excluidos as boolean[])) as d (id, ingrediente, descripcion, cantidad, unidad, precio,
-				    subtotal, dudoso, excluido)
-				where c.negocio_id = :negocio and c.id = :comprobante""")
-			.param("negocio", negocioId)
-			.param("comprobante", comprobanteId)
+			.param("confirma", confirma)
 			.param("ids", textos(idsOrdenados(items.size()), id -> id))
 			.param("ingredientes", textos(items, ItemRevisado::ingredienteId))
 			.param("descripciones", textos(items, ItemRevisado::descripcion))
@@ -251,8 +248,7 @@ public class RepositorioRevision {
 			.param("precios", textos(items, ItemRevisado::precio))
 			.param("subtotales", textos(items, ItemRevisado::subtotal))
 			.param("dudosos", textos(items, ItemRevisado::dudoso))
-			.param("excluidos", textos(items, ItemRevisado::excluido))
-			.update();
+			.param("excluidos", textos(items, ItemRevisado::excluido));
 	}
 
 	/** UUID versión 7 con el número de orden en el campo de 12 bits, como los del servicio OCR. */

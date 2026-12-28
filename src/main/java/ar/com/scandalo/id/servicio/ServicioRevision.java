@@ -17,7 +17,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -47,9 +46,9 @@ import ar.com.scandalo.id.repositorio.RepositorioRevision.DatosGuardados;
 import ar.com.scandalo.id.repositorio.RepositorioRevision.Encabezado;
 import ar.com.scandalo.id.repositorio.RepositorioRevision.InsumoVinculable;
 import ar.com.scandalo.id.repositorio.RepositorioRevision.Parecido;
-import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes.Vigente;
 import ar.com.scandalo.in.servicio.ServicioCostos;
 import ar.com.scandalo.in.servicio.ServicioStock;
 import ar.com.scandalo.pp.dominio.Pedido;
@@ -207,9 +206,7 @@ public class ServicioRevision {
 		Validados v = validar(d);
 		tomarPedido(negocio, v);
 		bloquearRelacionados(n, v);
-		UUID id = revision.insertarManual(n, v.datos().tipo());
-		revision.guardar(n, id, v.datos(), v.items());
-		return id;
+		return revision.insertar(n, v.datos(), v.items(), null);
 	}
 
 	/**
@@ -218,8 +215,7 @@ public class ServicioRevision {
 	 */
 	public void crearConfirmado(NegocioActivo negocio, DatosRevision d) {
 		negocio.exigirRol(Rol.ENCARGADO);
-		Validados v = validar(d);
-		confirmarTodoONada(negocio, v, () -> revision.insertarManual(negocio.negocioId(), v.datos().tipo()));
+		confirmarTodoONada(negocio, null, validar(d));
 	}
 
 	/** Guarda la revisión para seguir después; acepta datos incompletos. */
@@ -231,7 +227,7 @@ public class ServicioRevision {
 		EstadoComprobante antes = bloquearRevisable(n, id);
 		tomarPedido(negocio, v);
 		bloquearRelacionados(n, v);
-		revision.guardar(n, id, v.datos(), v.items());
+		revision.guardar(n, id, v.datos(), v.items(), null);
 		if (antes == EstadoComprobante.CON_ERROR) {
 			eventos.publishEvent(new ComprobanteResuelto(n, id));
 		}
@@ -244,12 +240,12 @@ public class ServicioRevision {
 	 */
 	public void confirmar(NegocioActivo negocio, UUID id, DatosRevision d) {
 		negocio.exigirRol(Rol.ENCARGADO);
-		confirmarTodoONada(negocio, validar(d), () -> id);
+		confirmarTodoONada(negocio, id, validar(d));
 	}
 
-	private void confirmarTodoONada(NegocioActivo negocio, Validados v, Supplier<UUID> comprobante) {
+	private void confirmarTodoONada(NegocioActivo negocio, UUID id, Validados v) {
 		try {
-			transaccion.executeWithoutResult(estado -> confirmar(negocio, comprobante.get(), v));
+			transaccion.executeWithoutResult(estado -> confirmar(negocio, id, v));
 		}
 		catch (DuplicateKeyException e) {
 			// Otra persona confirmó una copia al mismo tiempo.
@@ -257,12 +253,16 @@ public class ServicioRevision {
 		}
 	}
 
-	private void confirmar(NegocioActivo negocio, UUID id, Validados v) {
+	/** {@code borrador} es null si se crea y se confirma a la vez. */
+	private void confirmar(NegocioActivo negocio, UUID borrador, Validados v) {
 		UUID n = negocio.negocioId();
 		// Primero el comprobante, después el pedido y sus insumos, para que dos confirmaciones a la vez no se traben.
-		bloquearRevisable(n, id);
+		if (borrador != null) {
+			bloquearRevisable(n, borrador);
+		}
 		Pedido pedido = tomarPedido(negocio, v);
-		Map<UUID, Unidad> unidades = bloquearRelacionados(n, v);
+		List<Vigente> insumos = bloquearRelacionados(n, v);
+		Map<UUID, Unidad> unidades = insumos.stream().collect(Collectors.toMap(Vigente::id, Vigente::unidad));
 		List<ItemRevisado> incluidos = v.items().stream().filter(i -> !i.excluido()).toList();
 		exigirCompleto(v.datos(), v.items(), unidades);
 		repetido(n, v.datos()).ifPresent(e -> {
@@ -270,18 +270,23 @@ public class ServicioRevision {
 		});
 		Map<UUID, BigDecimal> cantidades = cantidades(incluidos, unidades);
 		boolean yaEntro = negocio.plan() == Plan.AVANZADO && yaEntro(n, v, cantidades.keySet());
-		revision.guardar(n, id, v.datos(), v.items());
-		revision.confirmar(n, id, negocio.usuarioId());
-		eventos.publishEvent(new ComprobanteResuelto(n, id));
+		UUID id = borrador;
+		if (borrador == null) {
+			id = revision.insertar(n, v.datos(), v.items(), negocio.usuarioId());
+		}
+		else {
+			revision.guardar(n, id, v.datos(), v.items(), negocio.usuarioId());
+			eventos.publishEvent(new ComprobanteResuelto(n, id));
+		}
 		if (v.datos().tipo() == TipoComprobante.FACTURA) {
-			costos.registrarCompra(negocio, PreciosDeFactura.calcular(incluidos, unidades), id);
+			costos.registrarCompra(negocio, insumos, PreciosDeFactura.calcular(incluidos, unidades), id);
 		}
 		if (pedido != null) {
 			// También si la mercadería ya sumó stock con otro comprobante: el pedido llegó igual.
 			recepcion.recibir(negocio, pedido, cantidades);
 		}
 		if (!yaEntro) {
-			stock.registrarCompra(negocio, cantidades, id);
+			stock.registrarCompra(negocio, insumos, cantidades, id);
 		}
 		proveedores.agregarInsumos(n, v.datos().proveedorId(),
 				incluidos.stream().map(ItemRevisado::ingredienteId).collect(Collectors.toSet()));
@@ -325,8 +330,8 @@ public class ServicioRevision {
 		return estado;
 	}
 
-	/** Bloquea los insumos, siempre en el mismo orden, y devuelve la unidad de cada uno. */
-	private Map<UUID, Unidad> bloquearRelacionados(UUID negocioId, Validados v) {
+	/** Bloquea los insumos, siempre en el mismo orden, y devuelve lo que tiene cada uno. */
+	private List<Vigente> bloquearRelacionados(UUID negocioId, Validados v) {
 		if (v.datos().proveedorId() != null
 				&& proveedores.buscar(negocioId, v.datos().proveedorId()).filter(Proveedor::activo).isEmpty()) {
 			throw noExiste();
@@ -336,14 +341,11 @@ public class ServicioRevision {
 			.map(ItemRevisado::ingredienteId)
 			.filter(Objects::nonNull)
 			.collect(Collectors.toSet());
-		ingredientes.bloquear(negocioId, insumos);
-		Map<UUID, Unidad> unidades = ingredientes.buscar(negocioId, insumos)
-			.stream()
-			.collect(Collectors.toMap(Ingrediente::id, Ingrediente::unidad));
-		if (unidades.size() < insumos.size()) {
+		List<Vigente> vigentes = ingredientes.bloquear(negocioId, insumos);
+		if (vigentes.size() < insumos.size()) {
 			throw noExiste();
 		}
-		return unidades;
+		return vigentes;
 	}
 
 	private Optional<Proveedor> proveedor(UUID negocioId, UUID id, String cuit) {

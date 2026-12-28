@@ -33,6 +33,10 @@ public class RepositorioIngredientes {
 	public record PrecioNuevo(UUID insumoId, BigDecimal precio) {
 	}
 
+	/** Lo que tiene un insumo al bloquearlo; {@code precio} null es sin precio y {@code stock} es 0 sin registrar. */
+	public record Vigente(UUID id, String nombre, Unidad unidad, BigDecimal precio, BigDecimal stock) {
+	}
+
 	private static final String SELECCION = """
 			select i.id, i.nombre, i.categoria, i.unidad_medida, nullif(i.costo_unitario_actual, 0) as precio,
 			       i.stock_minimo, i.stock_deseado_optimo,
@@ -121,13 +125,24 @@ public class RepositorioIngredientes {
 			.optional();
 	}
 
-	/** Bloquea varios hasta el final de la transacción, siempre en el mismo orden: así dos operaciones no se traban. */
-	public void bloquear(UUID negocioId, Collection<UUID> ids) {
-		if (!ids.isEmpty()) {
-			jdbc.sql("""
-					select id from public.ingredientes where negocio_id = :negocio and id in (:ids)
-					order by id for update""").param("negocio", negocioId).param("ids", ids).query(UUID.class).list();
+	/**
+	 * Bloquea varios hasta el final de la transacción, siempre en el mismo orden: así dos operaciones no se traban.
+	 * Devuelve lo que dejó quien los tenía bloqueados; solo columnas de la fila, porque una subconsulta vería lo de
+	 * antes de esperar.
+	 */
+	public List<Vigente> bloquear(UUID negocioId, Collection<UUID> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
 		}
+		return jdbc.sql("""
+				select id, nombre, unidad_medida, nullif(costo_unitario_actual, 0) as precio, stock_actual
+				from public.ingredientes where negocio_id = :negocio and id in (:ids) order by id for update""")
+			.param("negocio", negocioId)
+			.param("ids", ids)
+			.query((rs, n) -> new Vigente(rs.getObject("id", UUID.class), rs.getString("nombre"),
+					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("precio"),
+					rs.getBigDecimal("stock_actual")))
+			.list();
 	}
 
 	/** Si otro ingrediente del negocio tiene ese nombre, sin distinguir mayúsculas ni acentos. */

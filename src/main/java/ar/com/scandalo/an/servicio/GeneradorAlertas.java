@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ar.com.scandalo.an.dominio.AlertaNueva;
 import ar.com.scandalo.an.dominio.TipoAlerta;
 import ar.com.scandalo.an.repositorio.RepositorioAlertas;
-import ar.com.scandalo.an.repositorio.RepositorioAlertas.Configuracion;
+import ar.com.scandalo.an.repositorio.RepositorioAlertas.DatosDeAumento;
 import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.id.dominio.ComprobanteEliminado;
 import ar.com.scandalo.id.dominio.ComprobanteResuelto;
@@ -49,19 +49,15 @@ public class GeneradorAlertas {
 				: evento.cambios().stream().filter(GeneradorAlertas::sube).toList();
 		alertas.cerrar(n, TipoAlerta.AUMENTO_PRECIO,
 				evento.cambios().stream().filter(c -> !suben.contains(c)).map(Cambio::insumoId).toList());
-		Configuracion configuracion = alertas.configuracion(n);
-		if (suben.isEmpty() || !configuracion.precio()) {
+		if (suben.isEmpty()) {
 			return;
 		}
-		Map<UUID, Integer> platos = alertas.platosPorInsumo(n, suben.stream().map(Cambio::insumoId).toList());
-		String proveedor = evento.comprobanteId() == null ? null : alertas.proveedor(n, evento.comprobanteId());
-		alertas.guardar(n,
-				suben.stream()
-					.flatMap(c -> AlertaNueva
-						.porAumento(c, configuracion.umbral(), proveedor, platos.getOrDefault(c.insumoId(), 0))
-						.stream())
-					.toList(),
-				true);
+		Map<UUID, DatosDeAumento> datos = alertas.datosDeAumento(n, suben.stream().map(Cambio::insumoId).toList(),
+				evento.comprobanteId());
+		alertas.guardar(n, suben.stream().filter(c -> datos.containsKey(c.insumoId())).flatMap(c -> {
+			DatosDeAumento d = datos.get(c.insumoId());
+			return AlertaNueva.porAumento(c, d.umbral(), d.proveedor(), d.platos()).stream();
+		}).toList(), true);
 	}
 
 	private static boolean sube(Cambio c) {
@@ -78,9 +74,7 @@ public class GeneradorAlertas {
 			AlertaNueva.porMargen(plato).ifPresentOrElse(enRiesgo::add, () -> bien.add(plato.id()));
 		}
 		alertas.cerrar(evento.negocioId(), TipoAlerta.MARGEN_EN_RIESGO, bien);
-		if (!enRiesgo.isEmpty() && alertas.configuracion(evento.negocioId()).margen()) {
-			alertas.guardar(evento.negocioId(), enRiesgo, false);
-		}
+		alertas.guardar(evento.negocioId(), enRiesgo, false);
 	}
 
 	/** Al llegar al mínimo se cierra; si sigue bajo, se actualiza sin volver a avisar. */
@@ -90,10 +84,7 @@ public class GeneradorAlertas {
 		UUID n = evento.negocioId();
 		alertas.cerrar(n, TipoAlerta.STOCK_BAJO,
 				evento.insumos().stream().filter(e -> !e.bajo()).map(StockCambiado.Estado::insumoId).toList());
-		List<AlertaNueva> bajos = evento.insumos().stream().flatMap(e -> AlertaNueva.porStock(e).stream()).toList();
-		if (!bajos.isEmpty() && alertas.configuracion(n).stock()) {
-			alertas.guardar(n, bajos, false);
-		}
+		alertas.guardar(n, evento.insumos().stream().flatMap(e -> AlertaNueva.porStock(e).stream()).toList(), false);
 	}
 
 	/** El stock es del plan avanzado: en el básico no queda nada que atender (SG-8). */

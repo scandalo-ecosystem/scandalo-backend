@@ -19,11 +19,11 @@ import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.in.dominio.CostosCambiados;
 import ar.com.scandalo.in.dominio.CostosCambiados.Cambio;
 import ar.com.scandalo.in.dominio.CostosCambiados.Motivo;
-import ar.com.scandalo.in.dominio.Ingrediente;
 import ar.com.scandalo.in.dominio.OrigenPrecio;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes.PrecioNuevo;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes.Vigente;
 
 /**
  * Costo unitario vigente: todo cambio pasa por acá, queda en el historial (IN-2, RNF-12) y se avisa con
@@ -70,10 +70,9 @@ public class ServicioCostos {
 
 	private void cambiar(UUID negocioId, List<PrecioNuevo> pedidos, UUID usuarioId) {
 		Set<UUID> ids = pedidos.stream().map(PrecioNuevo::insumoId).collect(Collectors.toSet());
-		ingredientes.bloquear(negocioId, ids);
-		Map<UUID, Ingrediente> actuales = ingredientes.buscar(negocioId, ids)
+		Map<UUID, Vigente> actuales = ingredientes.bloquear(negocioId, ids)
 			.stream()
-			.collect(Collectors.toMap(Ingrediente::id, i -> i));
+			.collect(Collectors.toMap(Vigente::id, i -> i));
 		if (actuales.size() < ids.size()) {
 			throw ServicioIngredientes.noExiste();
 		}
@@ -92,13 +91,14 @@ public class ServicioCostos {
 
 	/**
 	 * Precios de una factura que se está confirmando, por insumo (IN-2). Quedan en el historial aunque no
-	 * cambien, porque ahí se ve cada compra (IN-3). Los insumos ya están bloqueados.
+	 * cambien, porque ahí se ve cada compra (IN-3). {@code insumos}: lo que tenían al bloquearlos.
 	 */
 	@Transactional
-	public void registrarCompra(NegocioActivo negocio, Map<UUID, BigDecimal> precios, UUID comprobanteId) {
+	public void registrarCompra(NegocioActivo negocio, List<Vigente> insumos, Map<UUID, BigDecimal> precios,
+			UUID comprobanteId) {
 		UUID n = negocio.negocioId();
-		List<Cambio> cambian = ingredientes.buscar(n, precios.keySet())
-			.stream()
+		List<Cambio> cambian = insumos.stream()
+			.filter(i -> precios.containsKey(i.id()))
 			.filter(i -> !mismo(i.precio(), validar(precios.get(i.id()))))
 			.map(i -> cambio(i, validar(precios.get(i.id()))))
 			.toList();
@@ -143,7 +143,7 @@ public class ServicioCostos {
 		}
 	}
 
-	private static Cambio cambio(Ingrediente antes, BigDecimal nuevo) {
+	private static Cambio cambio(Vigente antes, BigDecimal nuevo) {
 		return new Cambio(antes.id(), antes.nombre(), antes.unidad(), antes.precio(), nuevo);
 	}
 
