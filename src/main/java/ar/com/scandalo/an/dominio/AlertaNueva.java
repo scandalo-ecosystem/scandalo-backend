@@ -40,7 +40,7 @@ public record AlertaNueva(TipoAlerta tipo, Severidad severidad, UUID entidadId, 
 		}
 		Severidad severidad = subio.compareTo(limite.multiply(TRIPLE)) >= 0 ? Severidad.CRITICAL : Severidad.WARNING;
 		String aumento = " aumentó " + decimales(subio.divide(c.anterior(), MathContext.DECIMAL128), 1) + "%";
-		String nuevo = pesos(c.nuevo()) + " por " + nombre(c.unidad());
+		String nuevo = pesos(c.nuevo()) + " por " + c.unidad().simbolo();
 		String mensaje = proveedor == null ? "Pasó de " + pesos(c.anterior()) + " a " + nuevo + "."
 				: proveedor + " lo facturó a " + nuevo + " (antes " + pesos(c.anterior()) + ").";
 		if (platos > 0) {
@@ -85,7 +85,7 @@ public record AlertaNueva(TipoAlerta tipo, Severidad severidad, UUID entidadId, 
 
 	private static String cantidad(BigDecimal valor, Unidad unidad) {
 		boolean varias = unidad == Unidad.UNIDAD && valor.abs().compareTo(BigDecimal.ONE) != 0;
-		return numero("#,##0.###", valor) + " " + (varias ? "unidades" : nombre(unidad));
+		return numero("#,##0.###", valor) + " " + (varias ? "unidades" : unidad.simbolo());
 	}
 
 	/** Recorta el nombre si el título no entra en su columna. */
@@ -110,16 +110,6 @@ public record AlertaNueva(TipoAlerta tipo, Severidad severidad, UUID entidadId, 
 		DecimalFormat f = new DecimalFormat(formato, DecimalFormatSymbols.getInstance(ARGENTINA));
 		f.setRoundingMode(RoundingMode.HALF_UP);
 		return f.format(valor);
-	}
-
-	private static String nombre(Unidad unidad) {
-		return switch (unidad) {
-			case KG -> "kg";
-			case G -> "g";
-			case L -> "L";
-			case ML -> "ml";
-			case UNIDAD -> "unidad";
-		};
 	}
 
 }
