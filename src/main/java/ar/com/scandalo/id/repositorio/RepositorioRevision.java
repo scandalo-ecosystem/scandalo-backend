@@ -1,5 +1,7 @@
 package ar.com.scandalo.id.repositorio;
 
+import static ar.com.scandalo.comun.repositorio.Columnas.textos;
+
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -212,10 +214,7 @@ public class RepositorioRevision {
 			.param("negocio", negocioId)
 			.param("id", id)
 			.update();
-		List<UUID> ids = idsOrdenados(items.size());
-		for (int n = 0; n < items.size(); n++) {
-			insertar(negocioId, id, ids.get(n), items.get(n));
-		}
+		insertar(negocioId, id, items);
 	}
 
 	/** Si hay otro confirmado igual, la base lanza DuplicateKeyException (ID-3.1). */
@@ -230,24 +229,29 @@ public class RepositorioRevision {
 			.update();
 	}
 
-	private void insertar(UUID negocioId, UUID comprobanteId, UUID id, ItemRevisado i) {
+	private void insertar(UUID negocioId, UUID comprobanteId, List<ItemRevisado> items) {
 		jdbc.sql("""
 				insert into public.comprobante_items (id, comprobante_id, ingrediente_id, descripcion, cantidad, unidad,
 				    precio_unitario, subtotal, dudoso, excluido)
-				select :id, c.id, cast(:ingrediente as uuid), :descripcion, :cantidad, :unidad, :precio, :subtotal,
-				       :dudoso, :excluido
-				from public.comprobantes c where c.negocio_id = :negocio and c.id = :comprobante""")
+				select d.id, c.id, d.ingrediente, d.descripcion, d.cantidad, d.unidad, d.precio, d.subtotal, d.dudoso,
+				       d.excluido
+				from public.comprobantes c, unnest(cast(:ids as uuid[]), cast(:ingredientes as uuid[]),
+				    cast(:descripciones as text[]), cast(:cantidades as numeric[]), cast(:unidades as text[]),
+				    cast(:precios as numeric[]), cast(:subtotales as numeric[]), cast(:dudosos as boolean[]),
+				    cast(:excluidos as boolean[])) as d (id, ingrediente, descripcion, cantidad, unidad, precio,
+				    subtotal, dudoso, excluido)
+				where c.negocio_id = :negocio and c.id = :comprobante""")
 			.param("negocio", negocioId)
 			.param("comprobante", comprobanteId)
-			.param("id", id)
-			.param("ingrediente", i.ingredienteId())
-			.param("descripcion", i.descripcion())
-			.param("cantidad", i.cantidad(), java.sql.Types.NUMERIC)
-			.param("unidad", i.unidad() == null ? null : i.unidad().name(), java.sql.Types.VARCHAR)
-			.param("precio", i.precio(), java.sql.Types.NUMERIC)
-			.param("subtotal", i.subtotal(), java.sql.Types.NUMERIC)
-			.param("dudoso", i.dudoso())
-			.param("excluido", i.excluido())
+			.param("ids", textos(idsOrdenados(items.size()), id -> id))
+			.param("ingredientes", textos(items, ItemRevisado::ingredienteId))
+			.param("descripciones", textos(items, ItemRevisado::descripcion))
+			.param("cantidades", textos(items, ItemRevisado::cantidad))
+			.param("unidades", textos(items, i -> i.unidad() == null ? null : i.unidad().name()))
+			.param("precios", textos(items, ItemRevisado::precio))
+			.param("subtotales", textos(items, ItemRevisado::subtotal))
+			.param("dudosos", textos(items, ItemRevisado::dudoso))
+			.param("excluidos", textos(items, ItemRevisado::excluido))
 			.update();
 	}
 

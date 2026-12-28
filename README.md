@@ -14,6 +14,7 @@ La especificación está en el repositorio [Desarrollo](https://github.com/scand
 | Qué | Comando |
 |---|---|
 | Pruebas, cobertura (mínimo 80% en dominio y servicios) | `./mvnw verify` |
+| Medición con 200 locales y un año de datos (pide Docker y Node; ocupa 1,2 GB hasta `--limpiar`) | `./mvnw package -DskipTests` y `node medicion/medir.mjs --conexiones=30` |
 | Colección de Postman por rol, contra una base vacía (pide Docker y Node) | `./mvnw package -DskipTests` y `node postman/correr.mjs` |
 | Correr en local con una base PostgreSQL en contenedor | `./mvnw spring-boot:test-run` |
 | Correr contra una base propia | completar `.env` a partir de `.env.example` y `./mvnw spring-boot:run` |

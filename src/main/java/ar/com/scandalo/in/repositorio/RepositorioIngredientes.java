@@ -1,5 +1,6 @@
 package ar.com.scandalo.in.repositorio;
 
+import static ar.com.scandalo.comun.repositorio.Columnas.textos;
 import static ar.com.scandalo.comun.repositorio.TextoSql.sinAcentos;
 
 import java.math.BigDecimal;
@@ -7,7 +8,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,15 +24,13 @@ import ar.com.scandalo.in.dominio.Unidad;
 @Repository
 public class RepositorioIngredientes {
 
-	/**
-	 * Orden en que se bloquean los insumos en todos lados, para que dos operaciones no se traben. Es el de
-	 * PostgreSQL: el de {@link UUID} en Java es otro.
-	 */
-	public static final Comparator<UUID> ORDEN_DE_BLOQUEO = Comparator.comparing(UUID::toString);
-
 	/** Datos ya validados para guardar; el precio va aparte porque pasa por el historial (IN-2). */
 	public record DatosGuardados(String nombre, String categoria, Unidad unidad, BigDecimal stockMinimo,
 			BigDecimal stockDeseado) {
+	}
+
+	/** Precio ya validado que pasa a ser el costo vigente. */
+	public record PrecioNuevo(UUID insumoId, BigDecimal precio) {
 	}
 
 	private static final String SELECCION = """
@@ -123,7 +121,7 @@ public class RepositorioIngredientes {
 			.optional();
 	}
 
-	/** Bloquea varios hasta el final de la transacción, en {@link #ORDEN_DE_BLOQUEO}. */
+	/** Bloquea varios hasta el final de la transacción, siempre en el mismo orden: así dos operaciones no se traban. */
 	public void bloquear(UUID negocioId, Collection<UUID> ids) {
 		if (!ids.isEmpty()) {
 			jdbc.sql("""
@@ -178,23 +176,30 @@ public class RepositorioIngredientes {
 	}
 
 	/**
-	 * Cambia el costo vigente y agrega el precio al historial (IN-2). La fecha es la del cambio y no la del
-	 * inicio de la transacción: así el último renglón siempre es el costo vigente. {@code comprobanteId} es
-	 * null en un ajuste manual.
+	 * Cambia el costo vigente y agrega los precios al historial, en el orden de la lista (IN-2). Si un insumo viene
+	 * más de una vez, queda el último. La fecha es la del cambio y no la del inicio de la transacción, con un
+	 * microsegundo entre cada uno: así el último renglón siempre es el costo vigente. {@code comprobanteId} es null
+	 * en un ajuste manual.
 	 */
-	public void registrarPrecio(UUID negocioId, UUID id, BigDecimal precio, OrigenPrecio origen, UUID usuarioId,
+	public void registrarPrecios(UUID negocioId, List<PrecioNuevo> precios, OrigenPrecio origen, UUID usuarioId,
 			UUID comprobanteId) {
 		jdbc.sql("""
-				with cambiado as (
-				    update public.ingredientes set costo_unitario_actual = :precio
-				    where negocio_id = :negocio and id = :id
-				    returning id)
+				with d as (
+				    select * from unnest(cast(:ids as uuid[]), cast(:precios as numeric[]))
+				        with ordinality as t (id, precio, orden)),
+				cambiado as (
+				    update public.ingredientes i set costo_unitario_actual = u.precio
+				    from (select distinct on (id) id, precio from d order by id, orden desc) u
+				    where i.negocio_id = :negocio and i.id = u.id
+				    returning i.id)
 				insert into public.historial_precios
 				    (ingrediente_id, precio_unitario, origen, usuario_id, comprobante_id, fecha_registro)
-				select id, :precio, :origen, :usuario, cast(:comprobante as uuid), clock_timestamp() from cambiado""")
+				select d.id, d.precio, :origen, :usuario, cast(:comprobante as uuid),
+				    clock_timestamp() + d.orden * interval '1 microsecond'
+				from d join cambiado c on c.id = d.id order by d.orden""")
 			.param("negocio", negocioId)
-			.param("id", id)
-			.param("precio", precio)
+			.param("ids", textos(precios, PrecioNuevo::insumoId))
+			.param("precios", textos(precios, PrecioNuevo::precio))
 			.param("origen", origen.name())
 			.param("usuario", usuarioId)
 			.param("comprobante", comprobanteId)
@@ -258,13 +263,14 @@ public class RepositorioIngredientes {
 	}
 
 	/** Vuelve a un costo que ya está en el historial, sin agregar otro renglón; null lo deja sin precio. */
-	public void volverA(UUID negocioId, UUID id, BigDecimal precio) {
+	public void volverA(UUID negocioId, List<PrecioDeCompra> precios) {
 		jdbc.sql("""
-				update public.ingredientes set costo_unitario_actual = coalesce(cast(:precio as numeric), 0)
-				where negocio_id = :negocio and id = :id""")
+				update public.ingredientes i set costo_unitario_actual = coalesce(d.precio, 0)
+				from unnest(cast(:ids as uuid[]), cast(:precios as numeric[])) as d (id, precio)
+				where i.negocio_id = :negocio and i.id = d.id""")
 			.param("negocio", negocioId)
-			.param("id", id)
-			.param("precio", precio)
+			.param("ids", textos(precios, PrecioDeCompra::ingredienteId))
+			.param("precios", textos(precios, PrecioDeCompra::alAnular))
 			.update();
 	}
 

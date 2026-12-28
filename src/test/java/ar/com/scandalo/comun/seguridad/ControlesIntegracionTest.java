@@ -1,33 +1,25 @@
 package ar.com.scandalo.comun.seguridad;
 
+import static ar.com.scandalo.ConsultasContadas.CONSULTAS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
-import java.sql.Connection;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
-
-import javax.sql.DataSource;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
+import ar.com.scandalo.ConsultasContadas;
 import ar.com.scandalo.TestcontainersConfiguration;
 import ar.com.scandalo.comun.dominio.Plan;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
@@ -43,10 +35,8 @@ import ar.com.scandalo.sg.repositorio.RepositorioUsuarios;
  */
 @SpringBootTest(properties = "scandalo.acceso-desarrolladores=true")
 @AutoConfigureMockMvc
-@Import({ TestcontainersConfiguration.class, ControlesIntegracionTest.ContarConsultas.class })
+@Import({ TestcontainersConfiguration.class, ConsultasContadas.class })
 class ControlesIntegracionTest {
-
-	private static final AtomicInteger CONSULTAS = new AtomicInteger();
 
 	private static final String RUTA = "/alertas/sin-leer";
 
@@ -171,42 +161,6 @@ class ControlesIntegracionTest {
 			.bodyJson()
 			.extractingPath("$.detalles[0]")
 			.isEqualTo("desarrollador_no_autorizado");
-	}
-
-	/** Cuenta las consultas que salen hacia la base. */
-	@TestConfiguration(proxyBeanMethods = false)
-	static class ContarConsultas {
-
-		@Bean
-		static BeanPostProcessor contador() {
-			return new BeanPostProcessor() {
-				@Override
-				public Object postProcessAfterInitialization(Object bean, String nombre) {
-					return bean instanceof DataSource d ? new DelegatingDataSource(d) {
-						@Override
-						public Connection getConnection() throws java.sql.SQLException {
-							return contada(super.getConnection());
-						}
-					} : bean;
-				}
-			};
-		}
-
-		private static Connection contada(Connection real) {
-			return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
-					new Class<?>[] { Connection.class }, (proxy, metodo, args) -> {
-						if (metodo.getName().equals("prepareStatement")) {
-							CONSULTAS.incrementAndGet();
-						}
-						try {
-							return metodo.invoke(real, args);
-						}
-						catch (InvocationTargetException e) {
-							throw e.getCause();
-						}
-					});
-		}
-
 	}
 
 }
