@@ -350,6 +350,16 @@ class RevisionIntegracionTest {
 	}
 
 	@Test
+	void cp053UnTotalDistintoDeLaSumaNoFrena() {
+		String datos = cp051().replaceFirst("\"total\": [0-9.]+", "\"total\": 40000");
+		assertThat(datos).as("el total cambió").isNotEqualTo(cp051());
+		UUID id = leido();
+		assertThat(confirmar(id, datos)).hasStatus(204);
+		assertThat(estado(id)).isEqualTo("CONFIRMADO");
+		assertThat(precio(harina)).as("los precios salen de los ítems").isEqualByComparingTo("980");
+	}
+
+	@Test
 	void cp054SinVincularNoSeConfirmaHastaVincularloODejarloAfuera() {
 		UUID id = leido();
 		String harinaBien = item(harina, "25", "KG", "24500");

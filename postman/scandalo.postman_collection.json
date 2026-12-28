@@ -1,0 +1,1144 @@
+{
+  "info": {
+    "name": "Scandalo API",
+    "description": "Permisos por rol y por plan (CP-11) y aislamiento entre negocios (CP-12), con un token por rol (Arquitectura 5.3). Se corre con «node postman/correr.mjs», que prepara una base vacía y datos inventados. Los pedidos dependen del orden.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Sin sesión",
+      "item": [
+        {
+          "name": "Estado del servicio",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{url}}/estado"
+          }
+        },
+        {
+          "name": "Pedir datos sin token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Dueño",
+      "item": [
+        {
+          "name": "Crea un insumo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/ingredientes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"nombre\": \"Carne vacuna\", \"categoria\": \"CARNES\", \"unidad\": \"KG\", \"precio\": 8400}"
+            }
+          }
+        },
+        {
+          "name": "No repite un nombre (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/ingredientes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"nombre\": \"Carne vacuna\", \"categoria\": \"CARNES\", \"unidad\": \"KG\", \"precio\": 8400}"
+            }
+          }
+        },
+        {
+          "name": "Lista los insumos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('insumo', pm.response.json().insumos[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/ingredientes"
+          }
+        },
+        {
+          "name": "Crea un plato",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/platos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"nombre\": \"Milanesa\", \"categoria\": \"PRINCIPALES\", \"porciones\": 1, \"margenObjetivo\": 65, \"items\": [{\"ingredienteId\": \"{{insumo}}\", \"cantidad\": 200, \"unidad\": \"G\", \"merma\": 0}]}"
+            }
+          }
+        },
+        {
+          "name": "Lista los platos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('plato', pm.response.json().platos[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos"
+          }
+        },
+        {
+          "name": "CP-08.5 Ve el costo del plato",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('200 g a $ 8.400 el kg cuestan $ 1.680', () => pm.expect(pm.response.text()).to.match(/1680(\\.0+)?[,}]/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos/{{plato}}"
+          }
+        },
+        {
+          "name": "CP-03.1 Carga un comprobante",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 202', () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/comprobantes",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "tipo",
+                  "value": "FACTURA",
+                  "type": "text"
+                },
+                {
+                  "key": "archivos",
+                  "type": "file",
+                  "src": "{{factura}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "CP-03.3 No carga un archivo que no es una factura",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/comprobantes",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "tipo",
+                  "value": "FACTURA",
+                  "type": "text"
+                },
+                {
+                  "key": "archivos",
+                  "type": "file",
+                  "src": "{{documento}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lista los comprobantes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('comprobante', pm.response.json().comprobantes[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/comprobantes?pestana=TODAS"
+          }
+        },
+        {
+          "name": "Ve los reportes con el plan avanzado",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/reportes/costos-margenes?periodo=mes-actual"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. CP-11 Encargado",
+      "item": [
+        {
+          "name": "Ve los platos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_encargado}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos"
+          }
+        },
+        {
+          "name": "Ve los comprobantes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_encargado}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/comprobantes?pestana=TODAS"
+          }
+        },
+        {
+          "name": "No fija el precio de carta",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_encargado}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/platos/{{plato}}/precio-carta",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"precio\": 12500}"
+            }
+          }
+        },
+        {
+          "name": "No configura las alertas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_encargado}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/alertas/configuracion"
+          }
+        },
+        {
+          "name": "No cambia el plan",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_encargado}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/negocios/{{negocio}}/plan",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"plan\": \"BASICO\"}"
+            }
+          }
+        },
+        {
+          "name": "No ve al equipo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_encargado}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/negocios/{{negocio}}/usuarios"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. CP-11 Cocinero",
+      "item": [
+        {
+          "name": "CP-11.2 Pide un plato y no recibe costos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sin costos ni precios', () => { const t = pm.response.text(); ['costo', 'precio', 'margen', 'foodCost', 'sugerido', '1680', '8400', '12500'].forEach((x) => pm.expect(t).not.to.include(x)); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos/{{plato}}"
+          }
+        },
+        {
+          "name": "CP-11.2 Lista los platos sin costos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sin costos ni precios', () => { const t = pm.response.text(); ['costo', 'precio', 'margen', 'foodCost', 'sugerido', '1680', '8400', '12500'].forEach((x) => pm.expect(t).not.to.include(x)); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos"
+          }
+        },
+        {
+          "name": "No crea platos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/platos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"nombre\": \"Milanesa\", \"categoria\": \"PRINCIPALES\", \"porciones\": 1, \"margenObjetivo\": 65, \"items\": [{\"ingredienteId\": \"{{insumo}}\", \"cantidad\": 200, \"unidad\": \"G\", \"merma\": 0}]}"
+            }
+          }
+        },
+        {
+          "name": "No ve los comprobantes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/comprobantes?pestana=TODAS"
+          }
+        },
+        {
+          "name": "No ve el dashboard",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/dashboard"
+          }
+        },
+        {
+          "name": "No ve los reportes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/reportes/costos-margenes?periodo=mes-actual"
+          }
+        },
+        {
+          "name": "No ve las alertas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_cocinero}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/alertas"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. CP-11.3 Plan básico",
+      "item": [
+        {
+          "name": "Arma un pedido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{url}}/pedidos/sugerido",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"proveedorId\": \"{{plato}}\"}"
+            }
+          }
+        },
+        {
+          "name": "Pide un reporte",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/reportes/costos-margenes?periodo=mes-actual"
+          }
+        },
+        {
+          "name": "Pide un reporte en Excel",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/reportes/costos-margenes?periodo=mes-actual&formato=xlsx"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. CP-12 Otro negocio",
+      "item": [
+        {
+          "name": "CP-12.1 Comprobante de otro",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/comprobantes/{{comprobante}}/detalle"
+          }
+        },
+        {
+          "name": "CP-12.1 Plato de otro",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/platos/{{plato}}"
+          }
+        },
+        {
+          "name": "CP-12.1 Insumo de otro",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/ingredientes/{{insumo}}/historial"
+          }
+        },
+        {
+          "name": "CP-12.1 Negocio de otro",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/negocios/{{negocio}}"
+          }
+        },
+        {
+          "name": "CP-12.1 No borra el plato de otro",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio_ajeno}}"
+              }
+            ],
+            "url": "{{url}}/platos/{{plato}}"
+          }
+        },
+        {
+          "name": "CP-12.2 Negocio activo ajeno",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_ajeno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos"
+          }
+        },
+        {
+          "name": "CP-12.1 El plato sigue estando",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('responde 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token_dueno}}"
+              },
+              {
+                "key": "X-Negocio-Id",
+                "value": "{{negocio}}"
+              }
+            ],
+            "url": "{{url}}/platos/{{plato}}"
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "url",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "token_dueno",
+      "value": ""
+    },
+    {
+      "key": "token_encargado",
+      "value": ""
+    },
+    {
+      "key": "token_cocinero",
+      "value": ""
+    },
+    {
+      "key": "token_ajeno",
+      "value": ""
+    },
+    {
+      "key": "negocio",
+      "value": ""
+    },
+    {
+      "key": "negocio_ajeno",
+      "value": ""
+    },
+    {
+      "key": "insumo",
+      "value": ""
+    },
+    {
+      "key": "plato",
+      "value": ""
+    },
+    {
+      "key": "comprobante",
+      "value": ""
+    },
+    {
+      "key": "factura",
+      "value": ""
+    },
+    {
+      "key": "documento",
+      "value": ""
+    }
+  ]
+}
