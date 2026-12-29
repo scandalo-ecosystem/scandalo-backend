@@ -148,6 +148,7 @@ try {
   // La primera va aparte: Java todavía no ejecutó ese camino.
   for (const cuantos of [2, 20]) {
     const tiempos = [];
+    const anular = [];
     for (let v = 0; v < 6; v++) {
       const factura = {
         tipo: 'FACTURA', proveedorId: locales[0].proveedor, numero: `M-${cuantos}-${v}-${Date.now()}`, total: 40000,
@@ -163,8 +164,14 @@ try {
       });
       tiempos.push(Math.round(performance.now() - inicio));
       if (!r.ok) throw new Error(`Confirmar: ${r.status} ${await r.text()}`);
+      const id = psql(`select id from comprobantes where numero_comprobante = '${factura.numero}'`);
+      const desde = performance.now();
+      const a = await fetch(`${url}/comprobantes/${id}/anular`, { method: 'POST', headers: locales[0].cabeceras });
+      anular.push(Math.round(performance.now() - desde));
+      if (!a.ok) throw new Error(`Anular: ${a.status} ${await a.text()}`);
     }
     console.log(`Confirmar una factura de ${cuantos} ítems: ${percentil(tiempos.slice(1), 50)} ms (la primera, ${tiempos[0]} ms)`);
+    console.log(`Anularla: ${percentil(anular.slice(1), 50)} ms (la primera, ${anular[0]} ms)`);
   }
 
   console.log(`\n200 locales a la vez, una pantalla nueva cada ${PAUSA} s, durante ${SEGUNDOS} s`);

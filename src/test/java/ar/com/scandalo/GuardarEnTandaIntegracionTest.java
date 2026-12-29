@@ -146,6 +146,16 @@ class GuardarEnTandaIntegracionTest {
 	}
 
 	@Test
+	void anularHacePocasConsultas() {
+		confirmar("C-1", insumos.subList(0, 2));
+		assertThat(anular("C-1")).as("sin platos").isEqualTo(8);
+
+		crearPlato("Milanesa", insumos.subList(2, 4));
+		confirmar("C-2", insumos.subList(2, 4));
+		assertThat(anular("C-2")).as("con platos").isLessThanOrEqualTo(11);
+	}
+
+	@Test
 	void guardarUnaReceta() {
 		assertThat(crearPlato("Grande", insumos.subList(2, 22))).isEqualTo(crearPlato("Chico", insumos.subList(0, 2)));
 	}
