@@ -114,20 +114,14 @@ public class ServicioCostos {
 	}
 
 	/**
-	 * Anula los precios de un comprobante, que ya está bloqueado: cada insumo cuyo costo vigente salió de él vuelve
-	 * al anterior (ID-5). Deja bloqueados todos los insumos del comprobante.
+	 * Anula los precios de un comprobante: cada insumo cuyo costo vigente salió de él vuelve al anterior (ID-5). El
+	 * comprobante y sus insumos ya están bloqueados.
 	 */
 	@Transactional
 	public void anularCompra(UUID negocioId, UUID comprobanteId) {
-		// Primero se bloquean y recién después se mira a qué precio vuelven. Van también los que solo sumaron
-		// stock, que se descuenta después.
-		ingredientes.bloquear(negocioId, ingredientes.insumosDe(negocioId, comprobanteId));
-		List<PrecioDeCompra> precios = ingredientes.preciosDe(negocioId, comprobanteId);
-		ingredientes.anularPrecios(negocioId, comprobanteId);
-		List<PrecioDeCompra> cambian = precios.stream().filter(p -> !mismo(p.vigente(), p.alAnular())).toList();
-		ingredientes.volverA(negocioId, cambian);
 		avisar(negocioId, Motivo.ANULACION, comprobanteId,
-				cambian.stream()
+				ingredientes.anularPrecios(negocioId, comprobanteId)
+					.stream()
 					.map(p -> new Cambio(p.ingredienteId(), p.nombre(), p.unidad(), p.vigente(), p.alAnular()))
 					.toList());
 	}

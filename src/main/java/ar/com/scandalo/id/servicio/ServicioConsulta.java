@@ -14,13 +14,15 @@ import ar.com.scandalo.comun.error.ErrorDeNegocio;
 import ar.com.scandalo.comun.negocio.NegocioActivo;
 import ar.com.scandalo.id.dominio.EstadoComprobante;
 import ar.com.scandalo.id.dominio.GastoDelMes;
-import ar.com.scandalo.id.repositorio.RepositorioComprobantes;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta;
+import ar.com.scandalo.id.repositorio.RepositorioConsulta.Anulado;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.Ficha;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ItemComprado;
 import ar.com.scandalo.id.repositorio.RepositorioConsulta.ProveedorConComprobantes;
 import ar.com.scandalo.in.dominio.PrecioDeCompra;
 import ar.com.scandalo.in.dominio.StockDeCompra;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes.Comprado;
 import ar.com.scandalo.in.servicio.ServicioCostos;
 import ar.com.scandalo.in.servicio.ServicioStock;
 import ar.com.scandalo.pp.servicio.ServicioRecepcion;
@@ -41,7 +43,7 @@ public class ServicioConsulta {
 
 	private final RepositorioConsulta consulta;
 
-	private final RepositorioComprobantes comprobantes;
+	private final RepositorioIngredientes ingredientes;
 
 	private final ServicioCostos costos;
 
@@ -51,10 +53,10 @@ public class ServicioConsulta {
 
 	private final Clock reloj;
 
-	public ServicioConsulta(RepositorioConsulta consulta, RepositorioComprobantes comprobantes, ServicioCostos costos,
+	public ServicioConsulta(RepositorioConsulta consulta, RepositorioIngredientes ingredientes, ServicioCostos costos,
 			ServicioStock stock, ServicioRecepcion recepcion, Clock reloj) {
 		this.consulta = consulta;
-		this.comprobantes = comprobantes;
+		this.ingredientes = ingredientes;
 		this.costos = costos;
 		this.stock = stock;
 		this.recepcion = recepcion;
@@ -83,15 +85,16 @@ public class ServicioConsulta {
 	public void anular(NegocioActivo negocio, UUID id) {
 		negocio.exigirRol(Rol.ENCARGADO);
 		UUID n = negocio.negocioId();
-		if (comprobantes.bloquear(n, id).orElseThrow(ServicioConsulta::noExiste)
-			.estado() != EstadoComprobante.CONFIRMADO) {
-			throw new ErrorDeNegocio(409, NO_SE_ANULA);
+		// Primero el comprobante, después el pedido y sus insumos, igual que al confirmar.
+		Anulado anulado = consulta.anular(n, id, negocio.usuarioId())
+			.orElseThrow(() -> consulta.buscar(n, id).isEmpty() ? noExiste() : new ErrorDeNegocio(409, NO_SE_ANULA));
+		if (anulado.pedidoId() != null) {
+			recepcion.anular(n, id);
 		}
-		consulta.anular(n, id, negocio.usuarioId());
-		recepcion.anular(n, id);
-		// Bloquea todos los insumos del comprobante, también los que solo sumaron stock.
+		// Van todos los insumos del comprobante, también los que solo sumaron stock.
+		List<Comprado> compra = ingredientes.bloquearLosDe(n, id);
 		costos.anularCompra(n, id);
-		stock.anularCompra(negocio, id);
+		stock.anularCompra(negocio, compra, id);
 	}
 
 	/** Gasto del mes en curso, según el calendario de Argentina. */

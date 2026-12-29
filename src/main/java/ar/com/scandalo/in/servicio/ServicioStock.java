@@ -27,6 +27,7 @@ import ar.com.scandalo.in.dominio.StockDeCompra;
 import ar.com.scandalo.in.dominio.TipoMovimiento;
 import ar.com.scandalo.in.dominio.Unidad;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes;
+import ar.com.scandalo.in.repositorio.RepositorioIngredientes.Comprado;
 import ar.com.scandalo.in.repositorio.RepositorioIngredientes.Vigente;
 import ar.com.scandalo.in.repositorio.RepositorioStock;
 import ar.com.scandalo.in.repositorio.RepositorioStock.Origen;
@@ -259,15 +260,14 @@ public class ServicioStock {
 	}
 
 	/**
-	 * Descuenta lo que sumó un comprobante que se está anulando, en cualquier plan (ID-5). Los insumos ya están
-	 * bloqueados. Puede dejar el stock en negativo.
+	 * Descuenta lo que sumó un comprobante que se está anulando, en cualquier plan (ID-5). {@code compra}: sus
+	 * insumos, ya bloqueados. Puede dejar el stock en negativo.
 	 */
 	@Transactional
-	public void anularCompra(NegocioActivo negocio, UUID comprobanteId) {
-		mover(negocio,
-				stock.entradas(negocio.negocioId(), comprobanteId)
-					.stream()
-					.collect(Collectors.toMap(StockDeCompra::ingredienteId, e -> e.sumado().negate())),
+	public void anularCompra(NegocioActivo negocio, List<Comprado> compra, UUID comprobanteId) {
+		List<Comprado> entraron = compra.stream().filter(c -> c.sumado() != null).toList();
+		mover(negocio, entraron.stream().collect(Collectors.toMap(c -> c.insumo().id(), c -> c.insumo().stock())),
+				entraron.stream().collect(Collectors.toMap(c -> c.insumo().id(), c -> c.sumado().negate())),
 				new Origen(TipoMovimiento.REVERSION_COMPRA, comprobanteId, null, negocio.usuarioId()));
 	}
 

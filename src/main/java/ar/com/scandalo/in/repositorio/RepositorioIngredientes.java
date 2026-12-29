@@ -37,6 +37,12 @@ public class RepositorioIngredientes {
 	public record Vigente(UUID id, String nombre, Unidad unidad, BigDecimal precio, BigDecimal stock) {
 	}
 
+	/** Insumo de un comprobante y lo que ese comprobante le sumó al stock; null si no lo movió. */
+	public record Comprado(Vigente insumo, BigDecimal sumado) {
+	}
+
+	private static final String VIGENTE = "id, nombre, unidad_medida, nullif(costo_unitario_actual, 0) as precio, stock_actual";
+
 	private static final String SELECCION = """
 			select i.id, i.nombre, i.categoria, i.unidad_medida, nullif(i.costo_unitario_actual, 0) as precio,
 			       i.stock_minimo, i.stock_deseado_optimo,
@@ -63,6 +69,23 @@ public class RepositorioIngredientes {
 
 			and (not :bajo or i.stock_actual < i.stock_minimo and exists (select 1 from public.movimientos_stock m
 			    where m.negocio_id = i.negocio_id and m.ingrediente_id = i.id))""";
+
+	private static final String PRECIOS_DE = """
+			select i.id, i.nombre, i.unidad_medida, h.precio_unitario,
+			       nullif(i.costo_unitario_actual, 0) as vigente,
+			       nullif(case when ultimo.comprobante_id = h.comprobante_id
+			                        and ultimo.precio_unitario = i.costo_unitario_actual
+			                   then coalesce(anterior.precio_unitario, 0)
+			                   else i.costo_unitario_actual end, 0) as al_anular
+			from public.historial_precios h join public.ingredientes i on i.id = h.ingrediente_id
+			left join lateral (select u.comprobante_id, u.precio_unitario from public.historial_precios u
+			    where u.ingrediente_id = i.id and not u.anulado
+			    order by u.fecha_registro desc, u.id desc limit 1) ultimo on true
+			left join lateral (select a.precio_unitario from public.historial_precios a
+			    where a.ingrediente_id = i.id and not a.anulado
+			    and a.comprobante_id is distinct from h.comprobante_id
+			    order by a.fecha_registro desc, a.id desc limit 1) anterior on true
+			where i.negocio_id = :negocio and h.comprobante_id = :comprobante""";
 
 	private final JdbcClient jdbc;
 
@@ -134,15 +157,40 @@ public class RepositorioIngredientes {
 		if (ids.isEmpty()) {
 			return List.of();
 		}
-		return jdbc.sql("""
-				select id, nombre, unidad_medida, nullif(costo_unitario_actual, 0) as precio, stock_actual
+		return jdbc.sql("select " + VIGENTE + """
+
 				from public.ingredientes where negocio_id = :negocio and id in (:ids) order by id for update""")
 			.param("negocio", negocioId)
 			.param("ids", ids)
-			.query((rs, n) -> new Vigente(rs.getObject("id", UUID.class), rs.getString("nombre"),
-					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("precio"),
-					rs.getBigDecimal("stock_actual")))
+			.query((rs, n) -> vigente(rs))
 			.list();
+	}
+
+	/**
+	 * Igual que {@link #bloquear(UUID, Collection)}, con los insumos a los que un comprobante ya bloqueado les dio
+	 * precio o stock. Lo que sumó sí puede ir en una subconsulta: sus entradas no cambian después de confirmarlo.
+	 */
+	public List<Comprado> bloquearLosDe(UUID negocioId, UUID comprobanteId) {
+		return jdbc.sql("select " + VIGENTE + """
+				,
+				       (select sum(m.cantidad) from public.movimientos_stock m
+				        where m.negocio_id = :negocio and m.comprobante_id = :comprobante
+				        and m.ingrediente_id = i.id and m.tipo_movimiento = 'ENTRADA_COMPRA') as sumado
+				from public.ingredientes i where negocio_id = :negocio and id in
+				    (select ingrediente_id from public.historial_precios where comprobante_id = :comprobante
+				     union select ingrediente_id from public.movimientos_stock
+				        where negocio_id = :negocio and comprobante_id = :comprobante)
+				order by id for update""")
+			.param("negocio", negocioId)
+			.param("comprobante", comprobanteId)
+			.query((rs, n) -> new Comprado(vigente(rs), rs.getBigDecimal("sumado")))
+			.list();
+	}
+
+	private static Vigente vigente(ResultSet rs) throws SQLException {
+		return new Vigente(rs.getObject("id", UUID.class), rs.getString("nombre"),
+				Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("precio"),
+				rs.getBigDecimal("stock_actual"));
 	}
 
 	/** Si otro ingrediente del negocio tiene ese nombre, sin distinguir mayúsculas ni acentos. */
@@ -227,66 +275,33 @@ public class RepositorioIngredientes {
 	 * valores son iguales.
 	 */
 	public List<PrecioDeCompra> preciosDe(UUID negocioId, UUID comprobanteId) {
-		return jdbc.sql("""
-				select i.id, i.nombre, i.unidad_medida, h.precio_unitario,
-				       nullif(i.costo_unitario_actual, 0) as vigente,
-				       nullif(case when ultimo.comprobante_id = h.comprobante_id
-				                        and ultimo.precio_unitario = i.costo_unitario_actual
-				                   then coalesce(anterior.precio_unitario, 0)
-				                   else i.costo_unitario_actual end, 0) as al_anular
-				from public.historial_precios h join public.ingredientes i on i.id = h.ingrediente_id
-				left join lateral (select u.comprobante_id, u.precio_unitario from public.historial_precios u
-				    where u.ingrediente_id = i.id and not u.anulado
-				    order by u.fecha_registro desc, u.id desc limit 1) ultimo on true
-				left join lateral (select a.precio_unitario from public.historial_precios a
-				    where a.ingrediente_id = i.id and not a.anulado
-				    and a.comprobante_id is distinct from h.comprobante_id
-				    order by a.fecha_registro desc, a.id desc limit 1) anterior on true
-				where i.negocio_id = :negocio and h.comprobante_id = :comprobante
-				order by i.nombre, i.id""")
+		return precios(PRECIOS_DE + " order by i.nombre, i.id", negocioId, comprobanteId);
+	}
+
+	/**
+	 * Los precios del comprobante dejan de contar, pero no se borran (RNF-12), y cada insumo vuelve al costo que dice
+	 * {@link #preciosDe}, sin agregar otro renglón. Los insumos ya están bloqueados. Devuelve lo que había antes.
+	 */
+	public List<PrecioDeCompra> anularPrecios(UUID negocioId, UUID comprobanteId) {
+		return precios("""
+				with precios as (%s),
+				anulados as (
+				    update public.historial_precios h set anulado = true from precios p
+				    where h.comprobante_id = :comprobante and h.ingrediente_id = p.id),
+				vueltos as (
+				    update public.ingredientes i set costo_unitario_actual = coalesce(p.al_anular, 0) from precios p
+				    where i.negocio_id = :negocio and i.id = p.id and p.al_anular is distinct from p.vigente)
+				select * from precios""".formatted(PRECIOS_DE), negocioId, comprobanteId);
+	}
+
+	private List<PrecioDeCompra> precios(String sql, UUID negocioId, UUID comprobanteId) {
+		return jdbc.sql(sql)
 			.param("negocio", negocioId)
 			.param("comprobante", comprobanteId)
 			.query((rs, n) -> new PrecioDeCompra(rs.getObject("id", UUID.class), rs.getString("nombre"),
 					Unidad.valueOf(rs.getString("unidad_medida")), rs.getBigDecimal("precio_unitario"),
 					rs.getBigDecimal("vigente"), rs.getBigDecimal("al_anular")))
 			.list();
-	}
-
-	/** Insumos a los que un comprobante les dio precio o stock. */
-	public List<UUID> insumosDe(UUID negocioId, UUID comprobanteId) {
-		return jdbc.sql("""
-				select h.ingrediente_id from public.historial_precios h
-				join public.ingredientes i on i.id = h.ingrediente_id
-				where i.negocio_id = :negocio and h.comprobante_id = :comprobante
-				union select m.ingrediente_id from public.movimientos_stock m
-				where m.negocio_id = :negocio and m.comprobante_id = :comprobante""")
-			.param("negocio", negocioId)
-			.param("comprobante", comprobanteId)
-			.query(UUID.class)
-			.list();
-	}
-
-	/** Los precios del comprobante dejan de contar, pero no se borran (RNF-12). */
-	public void anularPrecios(UUID negocioId, UUID comprobanteId) {
-		jdbc.sql("""
-				update public.historial_precios set anulado = true
-				where comprobante_id = :comprobante
-				and ingrediente_id in (select id from public.ingredientes where negocio_id = :negocio)""")
-			.param("negocio", negocioId)
-			.param("comprobante", comprobanteId)
-			.update();
-	}
-
-	/** Vuelve a un costo que ya está en el historial, sin agregar otro renglón; null lo deja sin precio. */
-	public void volverA(UUID negocioId, List<PrecioDeCompra> precios) {
-		jdbc.sql("""
-				update public.ingredientes i set costo_unitario_actual = coalesce(d.precio, 0)
-				from unnest(cast(:ids as uuid[]), cast(:precios as numeric[])) as d (id, precio)
-				where i.negocio_id = :negocio and i.id = d.id""")
-			.param("negocio", negocioId)
-			.param("ids", textos(precios, PrecioDeCompra::ingredienteId))
-			.param("precios", textos(precios, PrecioDeCompra::alAnular))
-			.update();
 	}
 
 	/** Platos que usan el ingrediente, por nombre (IN-1). */

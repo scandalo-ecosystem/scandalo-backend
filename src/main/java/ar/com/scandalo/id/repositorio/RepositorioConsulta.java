@@ -45,6 +45,10 @@ public class RepositorioConsulta {
 			BigDecimal subtotal, boolean excluido, String insumo) {
 	}
 
+	/** {@code pedidoId} es el que había completado; null si ninguno. */
+	public record Anulado(UUID pedidoId) {
+	}
+
 	/** Proveedor para filtrar la lista, activo o no. */
 	public record ProveedorConComprobantes(UUID id, String razonSocial) {
 	}
@@ -94,14 +98,20 @@ public class RepositorioConsulta {
 			.list();
 	}
 
-	public void anular(UUID negocioId, UUID id, UUID usuarioId) {
-		jdbc.sql("""
+	/**
+	 * Lo anula y lo deja bloqueado hasta el final de la transacción, para que nadie más lo anule a la vez. Vacío, sin
+	 * cambiar nada, si no existe o no está confirmado.
+	 */
+	public Optional<Anulado> anular(UUID negocioId, UUID id, UUID usuarioId) {
+		return jdbc.sql("""
 				update public.comprobantes set estado = 'ANULADO', anulado_por = :usuario, anulado_at = now()
-				where negocio_id = :negocio and id = :id""")
+				where negocio_id = :negocio and id = :id and estado = 'CONFIRMADO'
+				returning pedido_id""")
 			.param("negocio", negocioId)
 			.param("id", id)
 			.param("usuario", usuarioId)
-			.update();
+			.query((rs, n) -> new Anulado(rs.getObject("pedido_id", UUID.class)))
+			.optional();
 	}
 
 	/** Suma de los ítems de las facturas confirmadas con fecha desde {@code desde} y antes de {@code hasta}. */
